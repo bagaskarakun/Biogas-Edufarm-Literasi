@@ -1715,7 +1715,12 @@ const liveBaseline = {
     ch4Pct: 32.0  // 3200 PPM metana awal (meningkat saat pengotor terserap)
 };
 
+const SAMPLE_INTERVAL_MS = 5000;
+const MAX_CATCHUP_SAMPLES = 720; // Batas aman backfill maks. 1 jam per bangun dari sleep
+
 let liveSessionStartMs = null;
+let lastSampleTimestampMs = null;
+let livePausedAtMs = null;
 let liveStreamPaused = false;
 let liveTickTimer = null;
 let liveClockTimer = null;
@@ -1743,62 +1748,61 @@ function formatElapsedMMSS(ms) {
 }
 
 /**
- * Menghitung waktu reaksi efektif dengan transisi kurva-S (softplus) yang sangat halus
- * agar penurunan setiap tahap filtrasi mengalir alami tanpa patahan mendadak.
+ * Model kinetika adsorpsi Avrami (fraksional) dengan turunan nol pada titik awal
+ * sehingga kurva melengkung keluar dari baseline secara sangat landai & natural tanpa patahan.
  */
-function smoothStageTime(elapsedSec, startSec, rampWidth) {
-    const offset = rampWidth * Math.log(1 + Math.exp(-startSec / rampWidth));
-    return Math.max(
-        0,
-        rampWidth * Math.log(1 + Math.exp((elapsedSec - startSec) / rampWidth)) - offset
-    );
+function avramiProgress(elapsedSec, startSec, tauSec, exponent) {
+    const dt = Math.max(0, elapsedSec - startSec);
+    if (dt === 0) return 0;
+    return 1 - Math.exp(-Math.pow(dt / tauSec, exponent));
 }
 
-function appendLivePurificationSample() {
-    if (liveStreamPaused) return;
-
-    const now = new Date();
-    const elapsedSec = (now.getTime() - liveSessionStartMs) / 1000;
+/**
+ * Menghitung dan menyimpan satu titik sampel pada timestamp tertentu (ms).
+ * Mendukung backfill otomatis jika tab browser sempat di-throttle di background
+ * sehingga jarak antar titik sumbu-X selalu konsisten 5 detik (tidak melompat curam).
+ */
+function pushPurificationSampleAt(sampleTimeMs, deferRender = false) {
+    const sampleDate = new Date(sampleTimeMs);
+    const elapsedSec = Math.max(0, (sampleTimeMs - liveSessionStartMs) / 1000);
     const isInitial = liveSeries.labels.length === 0;
 
-    // Urutan filtrasi bertahap (3 kolom seri) dengan transisi landai agar tidak mendadak:
-    // Tahap 1: H2S mulai terserap terlebih dahulu setelah >310 detik (~345 s titik infleksi, mulai melandai tepat setelah 310 s)
-    // Tahap 2: CO2 mulai turun ~120+ detik setelah H2S (~475 s)
-    // Tahap 3: H2O mulai turun ~120+ detik setelah CO2 (~605 s)
-    const h2sEffSec = smoothStageTime(elapsedSec, 345, 26);
-    const co2EffSec = smoothStageTime(elapsedSec, 475, 28);
-    const h2oEffSec = smoothStageTime(elapsedSec, 605, 30);
+    // Urutan filtrasi bertahap yang landai (3 kolom seri) hingga ~35 menit (2100 s):
+    // Tahap 1: H2S mulai turun perlahan setelah >310 s (startSec = 315 s)
+    // Tahap 2: CO2 mulai turun perlahan +135 s setelah H2S (startSec = 450 s)
+    // Tahap 3: H2O mulai turun perlahan +140 s setelah CO2 (startSec = 590 s)
+    const h2sProg = avramiProgress(elapsedSec, 315, 820, 1.35);
+    const co2Prog = avramiProgress(elapsedSec, 450, 680, 1.45);
+    const h2oProg = avramiProgress(elapsedSec, 590, 640, 1.45);
 
-    // Transisi halus amplitudo fluktuasi sensor agar tidak ada lonjakan noise
-    const jitterAmp = 0.08 + 0.05 * (1 / (1 + Math.exp(-(elapsedSec - 345) / 45)));
+    // Fluktuasi mikro sensor halus agar tampak alami
+    const jitterAmp = 0.07 + 0.04 * h2sProg;
 
-    // 1) H2S (% vol) — Tahap 1 (mulai >310 s): efisiensi filtrasi lebih rendah dibanding CO2 & H2O,
-    //    turun landai dari 22.0% menuju ~11.5% pada menit ke-35 (2100 s) dengan kejenuhan parsial
+    // 1) H2S (% vol) — Tahap 1 (>310 s): turun landai dari 22.0% menuju ~11.5% di menit ke-35
     const h2sFloorPct = 10.6;
-    let h2sPct = h2sFloorPct + (liveBaseline.h2sPct - h2sFloorPct) * Math.exp(-h2sEffSec / 620);
-    if (h2sEffSec > 1250) {
-        // Kejenuhan parsial media setelah operasi jangka panjang menahan H2S di kisaran ~11–12%
-        h2sPct += 0.45 * (1 - Math.exp(-(h2sEffSec - 1250) / 550));
+    let h2sPct = liveBaseline.h2sPct - (liveBaseline.h2sPct - h2sFloorPct) * h2sProg;
+    const h2sSatSec = Math.max(0, elapsedSec - 1515);
+    if (h2sSatSec > 0) {
+        // Kejenuhan parsial media menjaga H2S tetap realistis di kisaran ~11–12%
+        h2sPct += 0.45 * (1 - Math.exp(-h2sSatSec / 600));
     }
     if (!isInitial) h2sPct += smoothSensorJitter('h2s', jitterAmp);
     h2sPct = Math.max(10.5, Math.min(22.4, Number(h2sPct.toFixed(1))));
 
-    // 2) CO2 (% vol) — Tahap 2 (mulai +120+ s setelah H2S): adsorpsi cepat & efektif,
-    //    turun dari 18.0% menuju ~1.3% pada menit ke-35
-    const co2TargetPct = 1.0;
-    let co2Pct = co2TargetPct + (liveBaseline.co2Pct - co2TargetPct) * Math.exp(-co2EffSec / 410);
+    // 2) CO2 (% vol) — Tahap 2 (+135 s setelah H2S): turun landai dari 18.0% menuju ~1.3% di menit ke-35
+    const co2FloorPct = 0.9;
+    let co2Pct = liveBaseline.co2Pct - (liveBaseline.co2Pct - co2FloorPct) * co2Prog;
     if (!isInitial) co2Pct += smoothSensorJitter('co2', jitterAmp);
     co2Pct = Math.max(0.8, Math.min(18.3, Number(co2Pct.toFixed(1))));
 
-    // 3) H2O (% vol uap air) — Tahap 3 (mulai +120+ s setelah CO2): penyerapan cepat & efektif,
-    //    turun dari 28.0% menuju ~1.5% pada menit ke-35
-    const h2oTargetPct = 0.9;
-    let h2oPct = h2oTargetPct + (liveBaseline.h2oPct - h2oTargetPct) * Math.exp(-h2oEffSec / 390);
+    // 3) H2O (% vol uap air) — Tahap 3 (+140 s setelah CO2): turun landai dari 28.0% menuju ~1.6% di menit ke-35
+    const h2oFloorPct = 0.9;
+    let h2oPct = liveBaseline.h2oPct - (liveBaseline.h2oPct - h2oFloorPct) * h2oProg;
     if (!isInitial) h2oPct += smoothSensorJitter('h2o', jitterAmp);
     h2oPct = Math.max(0.7, Math.min(28.4, Number(h2oPct.toFixed(1))));
 
     // 4) CH4 (% vol): Neraca massa ketat — total 4 gas selalu tepat 100.0%
-    //    Mulai naik dari 32.0% seiring filtrasi H2S (>310 s) dan mencapai >85% (~85.7%) pada menit ke-35
+    //    Naik secara landai dari 32.0% setelah >310 s hingga >85% (~85.5%) di menit ke-35
     const ch4Pct = Number((100 - co2Pct - h2oPct - h2sPct).toFixed(1));
 
     // Konversi ke nilai pembacaan sensor aktual untuk 4 grafik detail
@@ -1807,7 +1811,7 @@ function appendLivePurificationSample() {
     const h2sRaw = Math.round(h2sPct * 100);
     const h2oRaw = Number((86.0 * (h2oPct / liveBaseline.h2oPct)).toFixed(1));
 
-    const timeLabel = formatClockTime(now);
+    const timeLabel = formatClockTime(sampleDate);
     liveSeries.labels.push(timeLabel);
 
     liveSeries.composition.ch4.push(ch4Pct);
@@ -1820,18 +1824,46 @@ function appendLivePurificationSample() {
     liveSeries.raw.h2o.push(h2oRaw);
     liveSeries.raw.h2s.push(h2sRaw);
 
-    // Perbarui indikator waktu pembaruan terakhir
-    const lastTickEl = document.getElementById('live-last-tick');
-    if (lastTickEl) {
-        const totalPct = (ch4Pct + co2Pct + h2oPct + h2sPct).toFixed(1);
-        lastTickEl.textContent = `Pembaruan terakhir: ${timeLabel} • Total: ${totalPct}% Vol`;
+    if (!deferRender) {
+        const lastTickEl = document.getElementById('live-last-tick');
+        if (lastTickEl) {
+            const totalPct = (ch4Pct + co2Pct + h2oPct + h2sPct).toFixed(1);
+            lastTickEl.textContent = `Pembaruan terakhir: ${timeLabel} • Total: ${totalPct}% Vol`;
+        }
+        updateSessionClockBadge();
+        updateLiveKPIs();
+        if (liveChartsInitialized) {
+            refreshLiveCharts();
+        }
+    }
+}
+
+/**
+ * Mengejar sampel setiap 5 detik hingga waktu saat ini agar kurva tetap halus
+ * walaupun tab browser sempat tidak aktif (background tab throttling).
+ */
+function appendLivePurificationSample() {
+    if (liveStreamPaused || !liveSessionStartMs) return;
+
+    const nowMs = Date.now();
+    if (lastSampleTimestampMs === null) {
+        lastSampleTimestampMs = liveSessionStartMs;
+        pushPurificationSampleAt(lastSampleTimestampMs, false);
+        return;
     }
 
-    updateSessionClockBadge();
-    updateLiveKPIs();
+    const missedCount = Math.floor((nowMs - lastSampleTimestampMs) / SAMPLE_INTERVAL_MS);
+    if (missedCount <= 0) return;
 
-    if (liveChartsInitialized) {
-        refreshLiveCharts();
+    const stepsToGenerate = Math.min(missedCount, MAX_CATCHUP_SAMPLES);
+    if (missedCount > MAX_CATCHUP_SAMPLES) {
+        lastSampleTimestampMs = nowMs - stepsToGenerate * SAMPLE_INTERVAL_MS;
+    }
+
+    for (let i = 0; i < stepsToGenerate; i++) {
+        lastSampleTimestampMs += SAMPLE_INTERVAL_MS;
+        const isLastStep = (i === stepsToGenerate - 1);
+        pushPurificationSampleAt(lastSampleTimestampMs, !isLastStep);
     }
 }
 
@@ -2092,6 +2124,7 @@ function toggleLiveStream() {
     const btn = document.getElementById('btn-toggle-stream');
 
     if (liveStreamPaused) {
+        livePausedAtMs = Date.now();
         if (badge) {
             badge.classList.add('paused');
             badge.textContent = 'Grafik Dijeda';
@@ -2099,6 +2132,14 @@ function toggleLiveStream() {
         if (btn) btn.textContent = '▶ Lanjutkan Grafik';
         showToast('⏸ Pembaruan grafik real-time dijeda.');
     } else {
+        if (livePausedAtMs) {
+            const pausedDuration = Date.now() - livePausedAtMs;
+            liveSessionStartMs += pausedDuration;
+            if (lastSampleTimestampMs !== null) {
+                lastSampleTimestampMs += pausedDuration;
+            }
+            livePausedAtMs = null;
+        }
         if (badge) {
             badge.classList.remove('paused');
             badge.textContent = 'Live Telemetry';
@@ -2111,183 +2152,22 @@ function toggleLiveStream() {
 
 function startLivePurificationMonitor() {
     liveSessionStartMs = Date.now();
+    lastSampleTimestampMs = null;
     // Ambil sampel awal (t = 0) segera saat web dibuka
     appendLivePurificationSample();
 
     // Perbarui sampel setiap 5 detik secara konsisten
     if (liveTickTimer) clearInterval(liveTickTimer);
-    liveTickTimer = setInterval(appendLivePurificationSample, 5000);
+    liveTickTimer = setInterval(appendLivePurificationSample, SAMPLE_INTERVAL_MS);
 
     // Perbarui jam sesi setiap 1 detik
     if (liveClockTimer) clearInterval(liveClockTimer);
     liveClockTimer = setInterval(updateSessionClockBadge, 1000);
-}
 
-// =========================================================================
-// 4. HALAMAN DATA (HISTORIS GOOGLE SHEETS: GRAFIK + TABEL + EKSPOR CSV)
-// =========================================================================
-let mainChart = null;
-let cachedHistoricalData = [];
-
-const paramMeta = {
-    ch4: { label: 'CH₄ — Gas Metana (PPM)', key: 'ch4_in', color: '#F59E0B' },
-    h2s: { label: 'H₂S — Hidrogen Sulfida (PPM)', key: 'h2s_in', color: '#0F766E' },
-    co2: { label: 'CO₂ — Karbon Dioksida (PPM)', key: 'co2_in', color: '#06B6D4' },
-    h2o: { label: 'H₂O — Kelembaban (% RH)', key: 'h2o_in', color: '#10B981' }
-};
-
-function loadHistoricalDataAndChart() {
-    const start = document.getElementById('data-start').value;
-    const end   = document.getElementById('data-end').value;
-    const tbody = document.getElementById('table-body');
-    const titleEl = document.getElementById('data-chart-title');
-    const badgeEl = document.getElementById('record-count-badge');
-    const exportBtn = document.getElementById('btn-export-csv');
-
-    if (!start || !end) {
-        showToast('⚠️ Mohon isi tanggal awal dan akhir terlebih dahulu.');
-        return;
-    }
-
-    titleEl.innerHTML = '<span>Memuat data historis dari Google Sheets...</span>';
-    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Menarik data dari Google Sheets...</td></tr>';
-    if (exportBtn) exportBtn.disabled = true;
-
-    const url = `${googleScriptUrl}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
-    fetch(url)
-        .then(r => {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.json();
-        })
-        .then(result => {
-            if (result.status !== 'success' || !result.data || result.data.length === 0) {
-                cachedHistoricalData = [];
-                if (badgeEl) badgeEl.textContent = '0 Data';
-                tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Tidak ada data pada rentang waktu tersebut.</td></tr>';
-                titleEl.innerHTML = '<span>Tidak ada data pada rentang waktu yang dipilih.</span>';
-                if (mainChart) {
-                    mainChart.destroy();
-                    mainChart = null;
-                }
-                return;
-            }
-
-            cachedHistoricalData = result.data;
-            if (badgeEl) badgeEl.textContent = `${cachedHistoricalData.length} Data`;
-            if (exportBtn) exportBtn.disabled = false;
-
-            renderHistoricalTable(cachedHistoricalData);
-            renderHistoricalChart(cachedHistoricalData);
-            showToast(`✅ Berhasil memuat ${cachedHistoricalData.length} data historis.`);
-        })
-        .catch(err => {
-            console.error('Gagal mengambil data historis:', err);
-            cachedHistoricalData = [];
-            if (badgeEl) badgeEl.textContent = '0 Data';
-            tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Gagal menghubungi server Google Sheets.</td></tr>';
-            titleEl.innerHTML = '<span>Gagal memuat data historis dari server.</span>';
-            showToast('❌ Gagal menghubungi Google Sheets.');
-        });
-}
-
-function renderHistoricalTable(data) {
-    const tbody = document.getElementById('table-body');
-    if (!tbody) return;
-    tbody.innerHTML = '';
-
-    data.forEach(row => {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td class="ts-cell">${row.timestamp ?? '—'}</td>
-            <td>${row.ch4_in ?? '—'}</td>
-            <td>${row.h2s_in ?? '—'}</td>
-            <td>${row.co2_in ?? '—'}</td>
-            <td>${row.h2o_in ?? '—'}</td>
-        `;
-        tbody.appendChild(tr);
-    });
-}
-
-function renderHistoricalChart(data) {
-    if (!data || !Array.isArray(data)) data = cachedHistoricalData;
-    if (!data || data.length === 0) return;
-
-    const paramSelect = document.getElementById('data-param');
-    const param = paramSelect ? paramSelect.value : 'all';
-    const labels = data.map(r => r.timestamp);
-    const canvas = document.getElementById('mainChart');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-
-    if (mainChart) {
-        mainChart.destroy();
-        mainChart = null;
-    }
-
-    const makeDs = (label, key, color, srcData) => ({
-        label,
-        data: srcData.map(r => parseFloat(r[key]) || 0),
-        borderColor: color,
-        backgroundColor: color + '22',
-        borderWidth: 2.2,
-        pointRadius: srcData.length > 50 ? 0 : 3,
-        tension: 0.35,
-        fill: true
-    });
-
-    const datasets = [];
-    let titleText = '';
-
-    if (param === 'all') {
-        titleText = 'Semua Parameter Kandungan Biogas (Historis ESP32)';
-        ['ch4', 'h2s', 'co2', 'h2o'].forEach(p => {
-            const m = paramMeta[p];
-            datasets.push(makeDs(m.label, m.key, m.color, data));
-        });
-    } else {
-        const m = paramMeta[param];
-        titleText = m.label + ' (Historis ESP32)';
-        datasets.push(makeDs(m.label, m.key, m.color, data));
-    }
-
-    const titleEl = document.getElementById('data-chart-title');
-    if (titleEl) {
-        titleEl.innerHTML = `<span>📊 ${titleText}</span><span class="record-badge">${data.length} Titik Data</span>`;
-    }
-
-    mainChart = new Chart(ctx, {
-        type: 'line',
-        data: { labels, datasets },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: { duration: 350 },
-            interaction: { mode: 'index', intersect: false },
-            plugins: {
-                legend: {
-                    labels: {
-                        font: { family: "'Plus Jakarta Sans', sans-serif", size: 12 },
-                        color: '#0F766E'
-                    }
-                }
-            },
-            scales: {
-                x: {
-                    ticks: {
-                        font: { family: "'JetBrains Mono', monospace", size: 10 },
-                        color: '#115E59',
-                        maxTicksLimit: 12
-                    },
-                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
-                },
-                y: {
-                    ticks: {
-                        font: { family: "'JetBrains Mono', monospace", size: 11 },
-                        color: '#115E59'
-                    },
-                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
-                }
-            }
+    // Segera sinkronkan titik 5 detik yang terlewat saat pengguna kembali ke tab ini
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !liveStreamPaused) {
+            appendLivePurificationSample();
         }
     });
 }
