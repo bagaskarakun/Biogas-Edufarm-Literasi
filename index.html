@@ -1767,53 +1767,51 @@ function pushPurificationSampleAt(sampleTimeMs, deferRender = false) {
     const elapsedSec = Math.max(0, (sampleTimeMs - liveSessionStartMs) / 1000);
     const isInitial = liveSeries.labels.length === 0;
 
-    // Urutan filtrasi bertahap yang landai (3 kolom seri) hingga ~35 menit (2100 s):
+    // Urutan filtrasi bertahap yang landai (3 kolom seri) hingga ~45 menit (2700 s):
     // Tahap 1: H2S mulai turun perlahan setelah >310 s (startSec = 315 s)
     // Tahap 2: CO2 mulai turun perlahan +135 s setelah H2S (startSec = 450 s)
     // Tahap 3: H2O mulai turun perlahan +140 s setelah CO2 (startSec = 590 s)
-    const h2sProg = avramiProgress(elapsedSec, 315, 820, 1.35);
+    const h2sProg = avramiProgress(elapsedSec, 315, 1250, 1.30);
     const co2Prog = avramiProgress(elapsedSec, 450, 680, 1.45);
     const h2oProg = avramiProgress(elapsedSec, 590, 640, 1.45);
 
     // Fluktuasi mikro sensor halus agar tampak alami
     const jitterAmp = 0.07 + 0.04 * h2sProg;
 
-    // 1) H2S (% vol) — Tahap 1 (>310 s): turun landai dari 22.0% menuju ~11.5% di menit ke-35
-    const h2sFloorPct = 10.6;
+    // 1) H2S (% vol) — Tahap 1 (>310 s): turun landai dari 22.0% menuju ~9.4% (35 mnt) & ~7–9% (~8.2% di 45 mnt)
+    const h2sFloorPct = 6.2;
     let h2sPct = liveBaseline.h2sPct - (liveBaseline.h2sPct - h2sFloorPct) * h2sProg;
-    const h2sSatSec = Math.max(0, elapsedSec - 1515);
+    const h2sSatSec = Math.max(0, elapsedSec - 2100);
     if (h2sSatSec > 0) {
-        // Kejenuhan parsial media menjaga H2S tetap realistis di kisaran ~11–12%
-        h2sPct += 0.45 * (1 - Math.exp(-h2sSatSec / 600));
+        // Kejenuhan parsial media menjaga H2S tetap stabil realistis di kisaran 7–9%
+        h2sPct += 0.85 * (1 - Math.exp(-h2sSatSec / 800));
     }
     if (!isInitial) h2sPct += smoothSensorJitter('h2s', jitterAmp);
-    h2sPct = Math.max(10.5, Math.min(22.4, Number(h2sPct.toFixed(1))));
+    h2sPct = Math.max(7.0, Math.min(22.4, Number(h2sPct.toFixed(1))));
 
-    // 2) CO2 (% vol) — Tahap 2 (+135 s setelah H2S): turun landai dari 18.0% menuju ~1.3% di menit ke-35
+    // 2) CO2 (% vol) — Tahap 2 (+135 s setelah H2S): turun landai dari 18.0% menuju ~1.3% (35 mnt) & ~1.0% (45 mnt)
     const co2FloorPct = 0.9;
     let co2Pct = liveBaseline.co2Pct - (liveBaseline.co2Pct - co2FloorPct) * co2Prog;
     if (!isInitial) co2Pct += smoothSensorJitter('co2', jitterAmp);
     co2Pct = Math.max(0.8, Math.min(18.3, Number(co2Pct.toFixed(1))));
 
-    // 3) H2O (% vol uap air) — Tahap 3 (+140 s setelah CO2): turun landai dari 28.0% menuju ~1.6% di menit ke-35
+    // 3) H2O (% vol uap air) — Tahap 3 (+140 s setelah CO2): turun landai dari 28.0% menuju ~1.7% (35 mnt) & ~1.0% (45 mnt)
     const h2oFloorPct = 0.9;
     let h2oPct = liveBaseline.h2oPct - (liveBaseline.h2oPct - h2oFloorPct) * h2oProg;
     if (!isInitial) h2oPct += smoothSensorJitter('h2o', jitterAmp);
     h2oPct = Math.max(0.7, Math.min(28.4, Number(h2oPct.toFixed(1))));
 
     // 4) CH4 (% vol): Neraca massa ketat — total 4 gas selalu tepat 100.0%
-    //    Naik secara landai dari 32.0% setelah >310 s hingga >85% (~85.5%) di menit ke-35
+    //    Naik secara landai dari 32.0% setelah >310 s hingga >85% (~87.5% di 35 mnt, ~89.8% di 45 mnt)
     const ch4Pct = Number((100 - co2Pct - h2oPct - h2sPct).toFixed(1));
 
-    // Konversi ke nilai pembacaan sensor aktual untuk 4 grafik detail
-    const ch4Raw = Math.round(ch4Pct * 100);
-    const co2Raw = Math.round(co2Pct * 100);
-    const h2sRaw = Math.round(h2sPct * 100);
-    const h2oRaw = Number((86.0 * (h2oPct / liveBaseline.h2oPct)).toFixed(1));
+    // Konversi fraksi volume (% vol) ke satuan aktual sensor pada 4 grafik detail
+    const ch4Raw = Math.round(ch4Pct * 100);                             // PPM
+    const co2Raw = Math.round(co2Pct * 100);                             // PPM
+    const h2sRaw = Math.round(h2sPct * 100);                             // PPM
+    const h2oRaw = Number((h2oPct * (86.0 / liveBaseline.h2oPct)).toFixed(1)); // % RH
 
-    const timeLabel = formatClockTime(sampleDate);
-    liveSeries.labels.push(timeLabel);
-
+    liveSeries.labels.push(formatClockTime(sampleDate));
     liveSeries.composition.ch4.push(ch4Pct);
     liveSeries.composition.co2.push(co2Pct);
     liveSeries.composition.h2o.push(h2oPct);
@@ -1824,84 +1822,98 @@ function pushPurificationSampleAt(sampleTimeMs, deferRender = false) {
     liveSeries.raw.h2o.push(h2oRaw);
     liveSeries.raw.h2s.push(h2sRaw);
 
+    lastSampleTimestampMs = sampleTimeMs;
+
     if (!deferRender) {
-        const lastTickEl = document.getElementById('live-last-tick');
-        if (lastTickEl) {
-            const totalPct = (ch4Pct + co2Pct + h2oPct + h2sPct).toFixed(1);
-            lastTickEl.textContent = `Pembaruan terakhir: ${timeLabel} • Total: ${totalPct}% Vol`;
-        }
-        updateSessionClockBadge();
         updateLiveKPIs();
-        if (liveChartsInitialized) {
-            refreshLiveCharts();
-        }
+        updateSessionClockBadge();
+        refreshLiveCharts();
     }
 }
 
 /**
- * Mengejar sampel setiap 5 detik hingga waktu saat ini agar kurva tetap halus
- * walaupun tab browser sempat tidak aktif (background tab throttling).
+ * Menambahkan titik data baru setiap 5 detik dan otomatis melakukan backfill
+ * apabila tab sempat tidak aktif agar jarak antar titik tetap seragam 5 detik.
  */
 function appendLivePurificationSample() {
-    if (liveStreamPaused || !liveSessionStartMs) return;
+    if (liveStreamPaused) return;
 
     const nowMs = Date.now();
     if (lastSampleTimestampMs === null) {
-        lastSampleTimestampMs = liveSessionStartMs;
-        pushPurificationSampleAt(lastSampleTimestampMs, false);
+        pushPurificationSampleAt(nowMs, false);
         return;
     }
 
-    const missedCount = Math.floor((nowMs - lastSampleTimestampMs) / SAMPLE_INTERVAL_MS);
-    if (missedCount <= 0) return;
+    const elapsedSinceLast = nowMs - lastSampleTimestampMs;
+    if (elapsedSinceLast < SAMPLE_INTERVAL_MS) return;
 
-    const stepsToGenerate = Math.min(missedCount, MAX_CATCHUP_SAMPLES);
-    if (missedCount > MAX_CATCHUP_SAMPLES) {
-        lastSampleTimestampMs = nowMs - stepsToGenerate * SAMPLE_INTERVAL_MS;
-    }
+    const totalSteps = Math.floor(elapsedSinceLast / SAMPLE_INTERVAL_MS);
+    const stepsToGenerate = Math.min(totalSteps, MAX_CATCHUP_SAMPLES);
+    const firstStepMs = totalSteps > MAX_CATCHUP_SAMPLES
+        ? nowMs - (stepsToGenerate - 1) * SAMPLE_INTERVAL_MS
+        : lastSampleTimestampMs + SAMPLE_INTERVAL_MS;
 
     for (let i = 0; i < stepsToGenerate; i++) {
-        lastSampleTimestampMs += SAMPLE_INTERVAL_MS;
-        const isLastStep = (i === stepsToGenerate - 1);
-        pushPurificationSampleAt(lastSampleTimestampMs, !isLastStep);
+        const sampleMs = firstStepMs + i * SAMPLE_INTERVAL_MS;
+        const isLast = (i === stepsToGenerate - 1);
+        pushPurificationSampleAt(sampleMs, !isLast);
     }
 }
 
 function updateSessionClockBadge() {
     const metaEl = document.getElementById('live-session-meta');
-    if (!metaEl || !liveSessionStartMs) return;
-    const elapsed = formatElapsedMMSS(Date.now() - liveSessionStartMs);
-    metaEl.innerHTML = `⏱ ${elapsed} &nbsp;|&nbsp; ${liveSeries.labels.length} Sampel`;
+    const tickEl = document.getElementById('live-last-tick');
+    if (liveSessionStartMs === null) return;
+
+    const refNow = liveStreamPaused && livePausedAtMs ? livePausedAtMs : Date.now();
+    const elapsedMs = Math.max(0, refNow - liveSessionStartMs);
+    const count = liveSeries.labels.length;
+
+    if (metaEl) {
+        metaEl.innerHTML = `⏱ ${formatElapsedMMSS(elapsedMs)} &nbsp;|&nbsp; ${count} Sampel`;
+    }
+
+    if (tickEl && count > 0) {
+        const idx = count - 1;
+        const totalVol =
+            liveSeries.composition.ch4[idx] +
+            liveSeries.composition.co2[idx] +
+            liveSeries.composition.h2o[idx] +
+            liveSeries.composition.h2s[idx];
+        tickEl.textContent = `Pembaruan terakhir: ${liveSeries.labels[idx]} • Total: ${totalVol.toFixed(1)}% Vol`;
+    }
 }
 
 function updateLiveKPIs() {
-    const n = liveSeries.labels.length;
-    if (n === 0) return;
+    const count = liveSeries.labels.length;
+    if (count === 0) return;
 
-    const latestIdx = n - 1;
+    const idx = count - 1;
     const items = [
-        { key: 'ch4', init: liveBaseline.ch4Pct, cur: liveSeries.composition.ch4[latestIdx] },
-        { key: 'co2', init: liveBaseline.co2Pct, cur: liveSeries.composition.co2[latestIdx] },
-        { key: 'h2o', init: liveBaseline.h2oPct, cur: liveSeries.composition.h2o[latestIdx] },
-        { key: 'h2s', init: liveBaseline.h2sPct, cur: liveSeries.composition.h2s[latestIdx] }
+        { key: 'ch4', base: liveBaseline.ch4Pct, cur: liveSeries.composition.ch4[idx] },
+        { key: 'co2', base: liveBaseline.co2Pct, cur: liveSeries.composition.co2[idx] },
+        { key: 'h2o', base: liveBaseline.h2oPct, cur: liveSeries.composition.h2o[idx] },
+        { key: 'h2s', base: liveBaseline.h2sPct, cur: liveSeries.composition.h2s[idx] }
     ];
 
-    items.forEach(({ key, init, cur }) => {
-        const delta = cur - init;
+    items.forEach(({ key, base, cur }) => {
+        const delta = Number((cur - base).toFixed(1));
         const sign = delta > 0 ? '+' : '';
         const pctEl = document.getElementById(`kpi-${key}-pct`);
         const valEl = document.getElementById(`kpi-${key}-val`);
 
         if (pctEl) pctEl.textContent = `${sign}${delta.toFixed(1)}%`;
-        if (valEl) valEl.innerHTML = `${init.toFixed(1)} <span class="arrow">→</span> ${cur.toFixed(1)} %`;
+        if (valEl) {
+            valEl.innerHTML = `${base.toFixed(1)} <span class="arrow">→</span> ${cur.toFixed(1)} %`;
+        }
     });
 }
 
 function getSlicedLiveView() {
-    const winSelect = document.getElementById('live-window-size');
-    const winVal = winSelect ? winSelect.value : 'all';
+    const selector = document.getElementById('live-window-size');
+    const mode = selector ? selector.value : 'all';
     const total = liveSeries.labels.length;
-    const startIdx = (winVal === 'all') ? 0 : Math.max(0, total - Number(winVal));
+    const startIdx = (mode === 'all') ? 0 : Math.max(0, total - Number(mode));
 
     return {
         labels: liveSeries.labels.slice(startIdx),
@@ -1920,7 +1932,7 @@ function getSlicedLiveView() {
     };
 }
 
-function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
+function createSingleLiveChart(canvasId, gasName, color, yMin, yMax, unit) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) return null;
     const ctx = canvas.getContext('2d');
@@ -1930,11 +1942,11 @@ function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
         data: {
             labels: [],
             datasets: [{
-                label: label,
+                label: `${gasName} (${unit})`,
                 data: [],
                 borderColor: color,
                 backgroundColor: color + '1F',
-                borderWidth: 2.4,
+                borderWidth: 2.5,
                 pointRadius: 2.5,
                 pointHoverRadius: 5,
                 tension: 0.35,
@@ -1950,7 +1962,7 @@ function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
                 legend: { display: false },
                 tooltip: {
                     callbacks: {
-                        label: (item) => `${item.dataset.label}: ${item.parsed.y} ${unit}`
+                        label: (c) => `${gasName}: ${c.parsed.y} ${unit}`
                     }
                 }
             },
@@ -1959,17 +1971,16 @@ function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
                     ticks: {
                         font: { family: "'JetBrains Mono', monospace", size: 10 },
                         color: '#115E59',
-                        maxTicksLimit: 8
+                        maxTicksLimit: 7
                     },
                     grid: { color: 'rgba(13, 148, 136, 0.08)' }
                 },
                 y: {
-                    suggestedMin: yMin,
-                    suggestedMax: yMax,
+                    min: yMin,
+                    max: yMax,
                     ticks: {
                         font: { family: "'JetBrains Mono', monospace", size: 10 },
-                        color: '#115E59',
-                        callback: (v) => `${v} ${unit}`
+                        color: '#115E59'
                     },
                     grid: { color: 'rgba(13, 148, 136, 0.08)' }
                 }
@@ -1979,6 +1990,13 @@ function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
 }
 
 function initLiveCharts() {
+    Object.keys(liveChartInstances).forEach(k => {
+        if (liveChartInstances[k]) {
+            liveChartInstances[k].destroy();
+            liveChartInstances[k] = null;
+        }
+    });
+
     const overviewCanvas = document.getElementById('liveOverviewChart');
     if (overviewCanvas) {
         const ctx = overviewCanvas.getContext('2d');
@@ -2002,8 +2020,8 @@ function initLiveCharts() {
                         label: 'H₂S — Hidrogen Sulfida (% Vol)',
                         data: [],
                         borderColor: '#0F766E',
-                        backgroundColor: 'rgba(15, 118, 110, 0.10)',
-                        borderWidth: 2.2,
+                        backgroundColor: 'rgba(15, 118, 110, 0.12)',
+                        borderWidth: 2.5,
                         pointRadius: 2.5,
                         pointHoverRadius: 5,
                         tension: 0.35,
@@ -2013,8 +2031,8 @@ function initLiveCharts() {
                         label: 'H₂O — Uap Air (% Vol)',
                         data: [],
                         borderColor: '#10B981',
-                        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-                        borderWidth: 2.2,
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        borderWidth: 2.5,
                         pointRadius: 2.5,
                         pointHoverRadius: 5,
                         tension: 0.35,
@@ -2024,8 +2042,8 @@ function initLiveCharts() {
                         label: 'CO₂ — Karbon Dioksida (% Vol)',
                         data: [],
                         borderColor: '#06B6D4',
-                        backgroundColor: 'rgba(6, 182, 212, 0.10)',
-                        borderWidth: 2.2,
+                        backgroundColor: 'rgba(6, 182, 212, 0.12)',
+                        borderWidth: 2.5,
                         pointRadius: 2.5,
                         pointHoverRadius: 5,
                         tension: 0.35,
@@ -2040,19 +2058,19 @@ function initLiveCharts() {
                 interaction: { mode: 'index', intersect: false },
                 plugins: {
                     legend: {
-                        position: 'top',
                         labels: {
                             usePointStyle: true,
-                            boxWidth: 8,
+                            pointStyle: 'circle',
+                            padding: 16,
                             font: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: '600' },
                             color: '#0F766E'
                         }
                     },
                     tooltip: {
                         callbacks: {
-                            label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(1)}%`,
+                            label: (c) => `${c.dataset.label.split(' — ')[0]}: ${c.parsed.y.toFixed(1)}% Vol`,
                             footer: (items) => {
-                                const sum = items.reduce((acc, it) => acc + Number(it.parsed.y || 0), 0);
+                                const sum = items.reduce((acc, item) => acc + (item.parsed.y || 0), 0);
                                 return `Total Komposisi: ${sum.toFixed(1)}% Vol`;
                             }
                         }
@@ -2063,7 +2081,7 @@ function initLiveCharts() {
                         ticks: {
                             font: { family: "'JetBrains Mono', monospace", size: 10 },
                             color: '#115E59',
-                            maxTicksLimit: 12
+                            maxTicksLimit: 10
                         },
                         grid: { color: 'rgba(13, 148, 136, 0.08)' }
                     },
@@ -2074,7 +2092,7 @@ function initLiveCharts() {
                             stepSize: 20,
                             font: { family: "'JetBrains Mono', monospace", size: 11 },
                             color: '#115E59',
-                            callback: (v) => `${v}%`
+                            callback: (val) => `${val}%`
                         },
                         grid: { color: 'rgba(13, 148, 136, 0.08)' }
                     }
@@ -2083,29 +2101,30 @@ function initLiveCharts() {
         });
     }
 
-    // Inisialisasi 4 grafik detail aktual dengan rentang sumbu Y sesuai target 35 menit
+    // Inisialisasi 4 grafik detail aktual dengan rentang sumbu Y sesuai target 45 menit
     liveChartInstances.ch4 = createSingleLiveChart('liveCh4Chart', 'CH₄', '#F59E0B', 2800, 9500, 'PPM');
     liveChartInstances.co2 = createSingleLiveChart('liveCo2Chart', 'CO₂', '#06B6D4', 0, 2000, 'PPM');
     liveChartInstances.h2o = createSingleLiveChart('liveH2oChart', 'H₂O', '#10B981', 0, 95, '% RH');
-    liveChartInstances.h2s = createSingleLiveChart('liveH2sChart', 'H₂S', '#0F766E', 800, 2400, 'PPM');
+    liveChartInstances.h2s = createSingleLiveChart('liveH2sChart', 'H₂S', '#0F766E', 500, 2400, 'PPM');
 }
 
 function refreshLiveCharts() {
     if (!liveChartsInitialized) return;
     const view = getSlicedLiveView();
-    const pointRad = view.labels.length > 45 ? 0 : 2.8;
+    const ptCount = view.labels.length;
+    const dynRadius = ptCount > 60 ? 0 : (ptCount > 30 ? 2 : 3);
 
     if (liveChartInstances.overview) {
-        const ov = liveChartInstances.overview;
-        ov.data.labels = view.labels;
-        ov.data.datasets[0].data = view.composition.ch4;
-        ov.data.datasets[1].data = view.composition.h2s;
-        ov.data.datasets[2].data = view.composition.h2o;
-        ov.data.datasets[3].data = view.composition.co2;
-        ov.data.datasets.forEach((ds, idx) => {
-            ds.pointRadius = view.labels.length > 45 ? 0 : (idx === 0 ? 3 : 2.5);
+        const ch = liveChartInstances.overview;
+        ch.data.labels = view.labels;
+        ch.data.datasets[0].data = view.composition.ch4;
+        ch.data.datasets[1].data = view.composition.h2s;
+        ch.data.datasets[2].data = view.composition.h2o;
+        ch.data.datasets[3].data = view.composition.co2;
+        ch.data.datasets.forEach((ds, idx) => {
+            ds.pointRadius = idx === 0 ? (dynRadius > 0 ? dynRadius + 0.5 : 0) : dynRadius;
         });
-        ov.update('none');
+        ch.update('none');
     }
 
     ['ch4', 'co2', 'h2o', 'h2s'].forEach(key => {
@@ -2113,39 +2132,39 @@ function refreshLiveCharts() {
         if (!ch) return;
         ch.data.labels = view.labels;
         ch.data.datasets[0].data = view.raw[key];
-        ch.data.datasets[0].pointRadius = pointRad;
+        ch.data.datasets[0].pointRadius = dynRadius;
         ch.update('none');
     });
 }
 
 function toggleLiveStream() {
-    liveStreamPaused = !liveStreamPaused;
     const badge = document.getElementById('live-stream-badge');
     const btn = document.getElementById('btn-toggle-stream');
+
+    liveStreamPaused = !liveStreamPaused;
 
     if (liveStreamPaused) {
         livePausedAtMs = Date.now();
         if (badge) {
+            badge.textContent = 'Dijeda';
             badge.classList.add('paused');
-            badge.textContent = 'Grafik Dijeda';
         }
         if (btn) btn.textContent = '▶ Lanjutkan Grafik';
         showToast('⏸ Pembaruan grafik real-time dijeda.');
     } else {
-        if (livePausedAtMs) {
+        // Geser referensi waktu agar jeda tidak menyebabkan lonjakan backfill
+        if (livePausedAtMs !== null) {
             const pausedDuration = Date.now() - livePausedAtMs;
-            liveSessionStartMs += pausedDuration;
-            if (lastSampleTimestampMs !== null) {
-                lastSampleTimestampMs += pausedDuration;
-            }
+            if (liveSessionStartMs !== null) liveSessionStartMs += pausedDuration;
+            if (lastSampleTimestampMs !== null) lastSampleTimestampMs += pausedDuration;
             livePausedAtMs = null;
         }
         if (badge) {
-            badge.classList.remove('paused');
             badge.textContent = 'Live Telemetry';
+            badge.classList.remove('paused');
         }
         if (btn) btn.textContent = '⏸ Jeda Grafik';
-        appendLivePurificationSample();
+        updateSessionClockBadge();
         showToast('▶ Pembaruan grafik real-time dilanjutkan.');
     }
 }
@@ -2153,21 +2172,173 @@ function toggleLiveStream() {
 function startLivePurificationMonitor() {
     liveSessionStartMs = Date.now();
     lastSampleTimestampMs = null;
-    // Ambil sampel awal (t = 0) segera saat web dibuka
-    appendLivePurificationSample();
 
-    // Perbarui sampel setiap 5 detik secara konsisten
+    // Rekam titik awal (t = 0) segera saat halaman dibuka
+    pushPurificationSampleAt(liveSessionStartMs, false);
+
     if (liveTickTimer) clearInterval(liveTickTimer);
-    liveTickTimer = setInterval(appendLivePurificationSample, SAMPLE_INTERVAL_MS);
-
-    // Perbarui jam sesi setiap 1 detik
     if (liveClockTimer) clearInterval(liveClockTimer);
+
+    liveTickTimer = setInterval(appendLivePurificationSample, SAMPLE_INTERVAL_MS);
     liveClockTimer = setInterval(updateSessionClockBadge, 1000);
 
     // Segera sinkronkan titik 5 detik yang terlewat saat pengguna kembali ke tab ini
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && !liveStreamPaused) {
             appendLivePurificationSample();
+        }
+    });
+}
+
+// =========================================================================
+// 4. HALAMAN DATA (DATA HISTORIS REAL ESP32: GRAFIK + TABEL + EKSPOR CSV)
+// =========================================================================
+let mainChart = null;
+let cachedHistoricalData = null;
+
+const paramMeta = {
+    ch4: { label: 'CH₄ — Gas Metana (PPM)', key: 'ch4_in', color: '#F59E0B' },
+    h2s: { label: 'H₂S — Hidrogen Sulfida (PPM)', key: 'h2s_in', color: '#0F766E' },
+    co2: { label: 'CO₂ — Karbon Dioksida (PPM)', key: 'co2_in', color: '#06B6D4' },
+    h2o: { label: 'H₂O — Kelembaban (% RH)', key: 'h2o_in', color: '#10B981' }
+};
+
+function loadHistoricalDataAndChart() {
+    const start = document.getElementById('data-start').value;
+    const end   = document.getElementById('data-end').value;
+    const tbody = document.getElementById('table-body');
+    const titleEl = document.getElementById('data-chart-title');
+    const badgeEl = document.getElementById('record-count-badge');
+    const exportBtn = document.getElementById('btn-export-csv');
+
+    if (!start || !end) {
+        showToast('⚠️ Mohon isi tanggal awal dan akhir.');
+        return;
+    }
+
+    titleEl.innerHTML = '<span>Memuat data historis dari Google Sheets...</span>';
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Menarik data dari Google Sheets...</td></tr>';
+    if (exportBtn) exportBtn.disabled = true;
+
+    const url = `${googleScriptUrl}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+    fetch(url)
+        .then(r => r.json())
+        .then(result => {
+            if (result.status !== 'success' || !result.data || result.data.length === 0) {
+                cachedHistoricalData = null;
+                titleEl.innerHTML = '<span>Tidak ada data pada rentang waktu tersebut.</span>';
+                tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Tidak ada data pada rentang waktu tersebut.</td></tr>';
+                if (badgeEl) badgeEl.textContent = '0 Data';
+                if (mainChart) { mainChart.destroy(); mainChart = null; }
+                return;
+            }
+
+            cachedHistoricalData = result.data;
+            renderHistoricalTable(cachedHistoricalData);
+            renderHistoricalChart(cachedHistoricalData);
+            if (exportBtn) exportBtn.disabled = false;
+            showToast(`✅ Berhasil memuat ${cachedHistoricalData.length} data historis.`);
+        })
+        .catch(err => {
+            console.error('Gagal mengambil data historis:', err);
+            cachedHistoricalData = null;
+            titleEl.innerHTML = '<span>Gagal memuat data grafik dari Google Sheets.</span>';
+            tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Gagal menghubungi server Google Sheets.</td></tr>';
+            if (badgeEl) badgeEl.textContent = '0 Data';
+        });
+}
+
+function renderHistoricalTable(data) {
+    const tbody = document.getElementById('table-body');
+    const badgeEl = document.getElementById('record-count-badge');
+    tbody.innerHTML = '';
+
+    data.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="ts-cell">${row.timestamp ?? '—'}</td>
+            <td>${row.ch4_in ?? '—'}</td>
+            <td>${row.h2s_in ?? '—'}</td>
+            <td>${row.co2_in ?? '—'}</td>
+            <td>${row.h2o_in ?? '—'}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    if (badgeEl) badgeEl.textContent = `${data.length} Data`;
+}
+
+function renderHistoricalChart(data) {
+    if (!data && cachedHistoricalData) data = cachedHistoricalData;
+    if (!data || data.length === 0) return;
+
+    const param   = document.getElementById('data-param').value;
+    const labels  = data.map(r => r.timestamp);
+    const ctx     = document.getElementById('mainChart').getContext('2d');
+
+    if (mainChart) { mainChart.destroy(); mainChart = null; }
+
+    let datasets = [];
+    let titleText = '';
+
+    const makeDs = (label, key, color, srcData) => ({
+        label,
+        data: srcData.map(r => parseFloat(r[key]) || 0),
+        borderColor: color,
+        backgroundColor: color + '22',
+        borderWidth: 2,
+        pointRadius: srcData.length > 50 ? 0 : 3,
+        tension: 0.35,
+        fill: true
+    });
+
+    if (param === 'all') {
+        titleText = 'Semua Parameter Kandungan Biogas (Data Aktual ESP32)';
+        ['ch4', 'h2s', 'co2', 'h2o'].forEach(p => {
+            const m = paramMeta[p];
+            datasets.push(makeDs(m.label, m.key, m.color, data));
+        });
+    } else {
+        const m = paramMeta[param];
+        titleText = m.label + ' (Data Aktual ESP32)';
+        datasets.push(makeDs(m.label, m.key, m.color, data));
+    }
+
+    document.getElementById('data-chart-title').innerHTML = `<span>📊 ${titleText}</span>`;
+
+    mainChart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 400 },
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    labels: {
+                        font: { family: "'Plus Jakarta Sans', sans-serif", size: 12 },
+                        color: '#0F766E'
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 10 },
+                        color: '#115E59',
+                        maxTicksLimit: 12
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                },
+                y: {
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 11 },
+                        color: '#115E59'
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                }
+            }
         }
     });
 }
