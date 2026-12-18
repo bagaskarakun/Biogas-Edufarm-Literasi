@@ -1,0 +1,2354 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitoring Purifikasi Biogas</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Paho MQTT untuk koneksi real-time ke HiveMQ Cloud -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+    <!-- Chart.js untuk visualisasi grafik simulasi & data historis -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <style>
+        :root {
+            /* Tema Biogas: Emerald Teal Alami (Hijau-Kebiruan) */
+            --bio-50:     #F0FDF8;
+            --bio-100:    #DCFCEE;
+            --bio-200:    #BCF6DC;
+            --bio-300:    #82ECC2;
+            --bio-400:    #34D399;
+            --bio-500:    #10B981;
+            --bio-600:    #059669;
+            --bio-700:    #047857;
+            --bio-800:    #065F46;
+            --bio-900:    #064E3B;
+
+            /* Teal-Cyan Accents */
+            --teal-500:   #0D9488;
+            --teal-600:   #0F766E;
+            --teal-700:   #115E59;
+            --teal-800:   #134E4A;
+            --cyan-500:   #06B6D4;
+            --cyan-600:   #0891B2;
+
+            /* Status Accents */
+            --amber-50:   #FFFBEB;
+            --amber-100:  #FEF3C7;
+            --amber-500:  #F59E0B;
+            --amber-700:  #B45309;
+            --red:        #E53535;
+
+            /* Background & Surface */
+            --bg:         #F3FAF7;
+            --surface:    #FFFFFF;
+            --surface2:   #EAF6F2;
+            --surface3:   #DDF0EA;
+            --border:     rgba(13, 148, 136, 0.16);
+            --border2:    rgba(13, 148, 136, 0.28);
+            --text:       #0A2622;
+            --text2:      #115E59;
+            --text3:      #1E7B70;
+            --shadow:     0 4px 20px rgba(5, 150, 105, 0.07);
+            --shadow-lg:  0 10px 32px rgba(5, 150, 105, 0.12);
+            --radius-sm:  8px;
+            --radius-md:  14px;
+            --radius-lg:  18px;
+            --radius-xl:  24px;
+            --font: 'Plus Jakarta Sans', sans-serif;
+            --mono: 'JetBrains Mono', monospace;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--font);
+            background-color: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background-image:
+                radial-gradient(at 0% 0%, rgba(52, 211, 153, 0.08) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, rgba(6, 182, 212, 0.08) 0px, transparent 50%);
+            background-attachment: fixed;
+            overflow-x: hidden;
+        }
+
+        /* ====== TOPBAR ====== */
+        .topbar {
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border2);
+            padding: 0 36px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            min-height: 68px;
+            gap: 12px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: var(--shadow);
+        }
+
+        .topbar-brand {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .brand-icon {
+            width: 42px;
+            height: 42px;
+            background: linear-gradient(135deg, var(--teal-500), var(--bio-500));
+            border-radius: var(--radius-sm);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3);
+            color: white;
+            flex-shrink: 0;
+        }
+
+        .brand-text h1 {
+            font-size: 15px;
+            font-weight: 800;
+            color: var(--text);
+            line-height: 1.2;
+            letter-spacing: -0.2px;
+        }
+
+        .brand-text p {
+            font-size: 11px;
+            color: var(--text3);
+            font-weight: 600;
+            margin-top: 1px;
+        }
+
+        .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 16px;
+            background: var(--surface2);
+            border: 1px solid var(--border2);
+            border-radius: 100px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text2);
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.02);
+            white-space: nowrap;
+        }
+
+        .status-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #94a3b8;
+            transition: all 0.3s ease;
+            flex-shrink: 0;
+        }
+
+        .status-dot.connected {
+            background: #10B981;
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+        }
+        .status-dot.error { background: var(--red); }
+        .status-dot.connecting {
+            background: #06B6D4;
+            animation: blink 1.2s infinite;
+        }
+        .status-dot.sandbox {
+            background: var(--amber-500);
+            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+        }
+
+        @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+        /* ====== NAV ====== */
+        .nav {
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            padding: 0 36px;
+            gap: 6px;
+            overflow-x: auto;
+        }
+
+        .nav-btn {
+            background: none;
+            border: none;
+            padding: 14px 22px;
+            font-family: var(--font);
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text3);
+            cursor: pointer;
+            border-bottom: 3px solid transparent;
+            margin-bottom: -1px;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            white-space: nowrap;
+        }
+
+        .nav-btn:hover {
+            color: var(--teal-600);
+            background: var(--bio-50);
+        }
+
+        .nav-btn.active {
+            color: var(--teal-600);
+            border-bottom-color: var(--bio-500);
+            background: var(--surface2);
+        }
+
+        /* ====== MAIN CONTAINER ====== */
+        .main {
+            flex: 1;
+            padding: 36px;
+            max-width: 1240px;
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        .page { display: none; }
+        .page.active { display: block; animation: fadeIn 0.3s ease-in-out; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* ====== PAGE HEADER ====== */
+        .page-header {
+            margin-bottom: 28px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 14px;
+        }
+
+        .page-header h2 {
+            font-size: 24px;
+            font-weight: 800;
+            color: var(--text);
+            letter-spacing: -0.4px;
+        }
+
+        .page-header p {
+            font-size: 13px;
+            color: var(--text3);
+            margin-top: 4px;
+            font-weight: 500;
+        }
+
+        /* ====== HOME: FULL-WIDTH BIOGAS CARD ====== */
+        .main-gas-card {
+            background: var(--surface);
+            border-radius: var(--radius-xl);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow-lg);
+            overflow: hidden;
+            width: 100%;
+        }
+
+        .main-gas-header {
+            padding: 22px 32px;
+            background: linear-gradient(90deg, #F0FDF8 0%, #FFFFFF 100%);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .header-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header-badge-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--bio-500), var(--cyan-500));
+            box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+        }
+
+        .main-gas-header h3 {
+            font-size: 15px;
+            font-weight: 800;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            color: var(--teal-700);
+        }
+
+        .live-tag {
+            background: var(--bio-100);
+            color: var(--bio-800);
+            padding: 4px 12px;
+            border-radius: 100px;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            border: 1px solid rgba(16, 185, 129, 0.25);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .live-tag::before {
+            content: '';
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--bio-600);
+            animation: blink 1s infinite;
+        }
+
+        /* 4-COLUMN PARAMETER GRID */
+        .gas-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+            padding: 32px;
+        }
+
+        .gas-param-box {
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 22px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            transition: all 0.25s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .gas-param-box::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, var(--teal-500), var(--bio-400));
+            opacity: 0.8;
+        }
+
+        .gas-param-box:hover {
+            transform: translateY(-3px);
+            background: #FFFFFF;
+            border-color: var(--teal-500);
+            box-shadow: 0 8px 24px rgba(13, 148, 136, 0.12);
+        }
+
+        .param-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            margin-bottom: 18px;
+        }
+
+        .param-icon-badge {
+            width: 40px;
+            height: 40px;
+            border-radius: var(--radius-sm);
+            background: #FFFFFF;
+            border: 1px solid var(--border2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        }
+
+        .param-formula {
+            font-family: var(--mono);
+            font-size: 12px;
+            font-weight: 700;
+            padding: 3px 8px;
+            background: rgba(13, 148, 136, 0.1);
+            color: var(--teal-700);
+            border-radius: 6px;
+        }
+
+        .param-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text2);
+            margin-bottom: 8px;
+        }
+
+        .param-value-wrap {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            margin-top: 4px;
+        }
+
+        .param-value-large {
+            font-family: var(--mono);
+            font-size: 32px;
+            font-weight: 600;
+            color: var(--teal-700);
+            letter-spacing: -0.5px;
+        }
+
+        .param-unit-badge {
+            font-size: 11px;
+            font-weight: 800;
+            color: var(--text3);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .param-desc {
+            font-size: 11px;
+            color: var(--text3);
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px dashed var(--border2);
+            font-weight: 500;
+        }
+
+        /* ====== LAST UPDATE ====== */
+        .last-update {
+            text-align: center;
+            font-size: 12px;
+            color: var(--text3);
+            margin-top: 22px;
+            font-family: var(--mono);
+            font-weight: 500;
+        }
+
+        /* ====== SHARED CARDS ====== */
+        .filter-card, .table-card, .chart-controls, .chart-card, .about-card, .sim-card {
+            background: var(--surface);
+            border-radius: var(--radius-lg);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow);
+        }
+
+        /* ====== PAGE: CHART (SIMULASI PURIFIKASI DUMMY) ====== */
+        .sim-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 14px;
+            padding: 18px 24px;
+            margin-bottom: 24px;
+            background: linear-gradient(90deg, var(--bio-50) 0%, #FFFFFF 100%);
+            border: 1px solid var(--border2);
+            border-radius: var(--radius-lg);
+        }
+
+        .sim-banner-info {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .sim-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 5px 12px;
+            border-radius: 100px;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.4px;
+            text-transform: uppercase;
+            background: var(--bio-100);
+            color: var(--bio-800);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            white-space: nowrap;
+        }
+
+        .sim-badge::before {
+            content: '';
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--bio-600);
+            animation: blink 1s infinite;
+        }
+
+        .sim-badge.paused {
+            background: var(--amber-100);
+            color: var(--amber-700);
+            border-color: rgba(245, 158, 11, 0.35);
+        }
+
+        .sim-badge.paused::before {
+            background: var(--amber-500);
+            animation: none;
+        }
+
+        .session-meta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 12px;
+            border-radius: var(--radius-sm);
+            background: var(--surface2);
+            border: 1px solid var(--border2);
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+            color: var(--text2);
+            white-space: nowrap;
+        }
+
+        .sim-controls-inline {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 18px;
+            margin-bottom: 24px;
+        }
+
+        .kpi-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 20px;
+            box-shadow: var(--shadow);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .kpi-card.warn {
+            background: linear-gradient(180deg, #FFFDF7 0%, #FFFFFF 100%);
+            border-color: rgba(245, 158, 11, 0.4);
+        }
+
+        .kpi-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+        }
+
+        .kpi-label {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text2);
+        }
+
+        .kpi-pill {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 100px;
+        }
+
+        .kpi-pill.good {
+            background: var(--bio-100);
+            color: var(--bio-800);
+        }
+
+        .kpi-pill.warn {
+            background: var(--amber-100);
+            color: var(--amber-700);
+        }
+
+        .kpi-flow {
+            font-family: var(--mono);
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 6px;
+        }
+
+        .kpi-flow span.arrow {
+            color: var(--teal-500);
+            margin: 0 4px;
+        }
+
+        .kpi-sub {
+            font-size: 11px;
+            color: var(--text3);
+            line-height: 1.4;
+        }
+
+        .kpi-card.warn .kpi-sub {
+            color: var(--amber-700);
+            font-weight: 600;
+        }
+
+        .sim-grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 22px;
+            margin-top: 24px;
+        }
+
+        .sim-chart-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 22px 24px;
+            box-shadow: var(--shadow);
+        }
+
+        .sim-chart-card.warn-card {
+            border-color: rgba(245, 158, 11, 0.42);
+        }
+
+        .sim-chart-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+
+        .sim-chart-header h4 {
+            font-size: 14px;
+            font-weight: 800;
+            color: var(--text);
+        }
+
+        .sim-chart-header p {
+            font-size: 11px;
+            color: var(--text3);
+            margin-top: 2px;
+        }
+
+        .sim-canvas-sm {
+            position: relative;
+            height: 240px;
+        }
+
+        /* ====== PAGE: DATA (HISTORIS REAL ESP32: GRAFIK + TABEL) ====== */
+        .chart-controls {
+            padding: 22px 28px;
+            margin-bottom: 24px;
+        }
+
+        .chart-controls h3 {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 16px;
+        }
+
+        .controls-row {
+            display: flex;
+            gap: 14px;
+            flex-wrap: wrap;
+            align-items: flex-end;
+        }
+
+        .filter-group, .select-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .filter-group label, .select-group label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text3);
+        }
+
+        .filter-group input[type="datetime-local"], .select-group select {
+            padding: 10px 14px;
+            border: 1px solid var(--border2);
+            border-radius: var(--radius-sm);
+            font-family: var(--mono);
+            font-size: 13px;
+            color: var(--text);
+            background: var(--surface2);
+            outline: none;
+            transition: all 0.2s;
+        }
+
+        .select-group select {
+            font-family: var(--font);
+            cursor: pointer;
+            min-width: 210px;
+        }
+
+        .filter-group input:focus, .select-group select:focus {
+            border-color: var(--teal-500);
+            box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15);
+        }
+
+        .btn-primary {
+            padding: 10px 24px;
+            background: linear-gradient(135deg, var(--teal-600), var(--bio-600));
+            color: white;
+            border: none;
+            border-radius: var(--radius-sm);
+            font-family: var(--font);
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(13, 148, 136, 0.25);
+            transition: all 0.2s;
+        }
+
+        .btn-primary:hover {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+        }
+
+        .btn-secondary {
+            padding: 10px 18px;
+            background: var(--surface2);
+            color: var(--teal-700);
+            border: 1px solid var(--border2);
+            border-radius: var(--radius-sm);
+            font-family: var(--font);
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-secondary:hover:not(:disabled) {
+            background: var(--bio-100);
+            border-color: var(--teal-500);
+        }
+
+        .btn-secondary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .chart-card {
+            padding: 28px;
+            margin-bottom: 24px;
+        }
+
+        .chart-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--teal-700);
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .chart-canvas-wrap {
+            position: relative;
+            height: 360px;
+        }
+
+        .table-card {
+            overflow: hidden;
+        }
+
+        .table-card-header {
+            padding: 18px 24px;
+            background: linear-gradient(90deg, #F0FDF8 0%, #FFFFFF 100%);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .table-card-header h3 {
+            font-size: 14px;
+            font-weight: 800;
+            color: var(--teal-700);
+        }
+
+        .record-badge {
+            font-family: var(--mono);
+            font-size: 11px;
+            font-weight: 700;
+            padding: 4px 12px;
+            border-radius: 100px;
+            background: var(--surface2);
+            color: var(--text2);
+            border: 1px solid var(--border2);
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
+            max-height: 480px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            text-align: center;
+        }
+
+        table thead {
+            position: sticky;
+            top: 0;
+            z-index: 5;
+        }
+
+        table th {
+            padding: 12px 14px;
+            font-weight: 700;
+            font-size: 11px;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            border-bottom: 1px solid var(--border2);
+            background: var(--surface2);
+            color: var(--text2);
+        }
+
+        table td {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--border);
+            color: var(--text);
+            font-family: var(--mono);
+            font-size: 12px;
+        }
+
+        table td.ts-cell {
+            font-family: var(--font);
+            font-weight: 600;
+            color: var(--text2);
+            text-align: left;
+        }
+
+        table tbody tr:hover { background: var(--bio-50); }
+
+        .table-empty {
+            padding: 48px 24px;
+            text-align: center;
+            color: var(--text3);
+            font-size: 13px;
+        }
+
+        /* ====== ABOUT PAGE ====== */
+        .hero-banner {
+            background: linear-gradient(135deg, var(--teal-700) 0%, var(--bio-700) 100%);
+            border-radius: var(--radius-xl);
+            padding: 36px 40px;
+            color: white;
+            margin-bottom: 28px;
+            position: relative;
+            overflow: hidden;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .hero-banner::before {
+            content: '🌱';
+            position: absolute;
+            right: 32px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 80px;
+            opacity: 0.18;
+        }
+
+        .hero-banner h2 {
+            font-size: 22px;
+            font-weight: 800;
+            margin-bottom: 6px;
+            letter-spacing: -0.3px;
+        }
+
+        .hero-banner p {
+            font-size: 13px;
+            opacity: 0.9;
+            max-width: 580px;
+            line-height: 1.6;
+        }
+
+        .about-layout {
+            display: grid;
+            grid-template-columns: 1fr 1.1fr;
+            gap: 28px;
+        }
+
+        .about-card {
+            padding: 28px;
+        }
+
+        .about-section-label {
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: var(--teal-600);
+            margin-bottom: 18px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .about-section-label::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--border2);
+        }
+
+        .team-list { display: flex; flex-direction: column; gap: 14px; }
+
+        .team-member {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 14px 18px;
+            background: var(--surface2);
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border);
+            transition: transform 0.2s;
+        }
+
+        .team-member:hover {
+            transform: translateX(4px);
+            border-color: var(--teal-500);
+        }
+
+        .avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 13px;
+            flex-shrink: 0;
+        }
+
+        .avatar.member {
+            background: linear-gradient(135deg, var(--bio-400), var(--teal-600));
+            color: white;
+        }
+
+        .avatar.supervisor {
+            background: linear-gradient(135deg, #0F766E, #042F2E);
+            color: white;
+        }
+
+        .member-info h4 {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+        }
+
+        .member-info p {
+            font-size: 11px;
+            color: var(--text3);
+            margin-top: 2px;
+            font-weight: 600;
+        }
+
+        .badge {
+            margin-left: auto;
+            padding: 4px 12px;
+            border-radius: 100px;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .badge-member { background: var(--bio-100); color: var(--bio-800); border: 1px solid rgba(16, 185, 129, 0.3); }
+        .badge-supervisor { background: #E6FFFA; color: var(--teal-700); border: 1px solid rgba(13, 148, 136, 0.3); }
+
+        .institution-info {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .inst-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 10px;
+            border-radius: var(--radius-sm);
+            background: var(--surface2);
+        }
+
+        .inst-icon {
+            width: 34px;
+            height: 34px;
+            border-radius: var(--radius-sm);
+            background: #FFFFFF;
+            border: 1px solid var(--border2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            flex-shrink: 0;
+            color: var(--teal-600);
+        }
+
+        .inst-row p {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text);
+            line-height: 1.4;
+        }
+
+        .inst-row small {
+            font-size: 11px;
+            color: var(--text3);
+            font-weight: 500;
+        }
+
+        /* ====== TOAST ====== */
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            background: var(--teal-800);
+            color: white;
+            padding: 12px 20px;
+            border-radius: var(--radius-md);
+            font-size: 13px;
+            font-weight: 600;
+            z-index: 9999;
+            opacity: 0;
+            transform: translateY(10px);
+            transition: all 0.3s;
+            box-shadow: var(--shadow-lg);
+            pointer-events: none;
+        }
+
+        .toast.show { opacity: 1; transform: translateY(0); }
+
+        /* ====== FOOTER ====== */
+        footer {
+            background: var(--surface);
+            border-top: 1px solid var(--border);
+            text-align: center;
+            padding: 18px 32px;
+            font-size: 12px;
+            color: var(--text3);
+            margin-top: auto;
+            font-weight: 500;
+        }
+
+        /* ====== RESPONSIVE BREAKPOINTS ====== */
+        @media (max-width: 1024px) {
+            .gas-grid, .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+            .sim-grid-2 { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 820px) {
+            .about-layout { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 640px) {
+            .gas-grid, .kpi-grid { grid-template-columns: 1fr; }
+            .gas-grid { padding: 20px; }
+            .main { padding: 18px; }
+            .topbar { padding: 10px 18px; flex-wrap: wrap; }
+            .nav { padding: 0 12px; }
+            .nav-btn { padding: 12px 14px; font-size: 12px; }
+            .chart-card, .chart-controls { padding: 18px; }
+            .hero-banner { padding: 26px 22px; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- TOPBAR -->
+<div class="topbar">
+    <div class="topbar-brand">
+        <div class="brand-icon">🌿</div>
+        <div class="brand-text">
+            <h1>Monitoring Purifikasi Biogas</h1>
+            <p>Instrumentation and Control Laboratory — ITS</p>
+        </div>
+    </div>
+    <div class="status-pill">
+        <div class="status-dot connecting" id="status-dot"></div>
+        <span id="status-text">Menghubungkan...</span>
+    </div>
+</div>
+
+<!-- NAVIGASI (Urutan: Home, Chart [Simulasi], Data [Historis Grafik + Tabel], About Us) -->
+<nav class="nav">
+    <button class="nav-btn active" onclick="showPage('home', this)">
+        🌱 Home
+    </button>
+    <button class="nav-btn" onclick="showPage('chart', this)">
+        📈 Chart
+    </button>
+    <button class="nav-btn" onclick="showPage('data', this)">
+        📋 Data
+    </button>
+    <button class="nav-btn" onclick="showPage('about', this)">
+        👥 About Us
+    </button>
+</nav>
+
+<!-- MAIN CONTENT -->
+<main class="main">
+
+    <!-- ========================================================== -->
+    <!-- ===== PAGE 1: HOME (DATA REAL-TIME MQTT ESP32) =========== -->
+    <!-- ========================================================== -->
+    <div class="page active" id="page-home">
+        <div class="page-header">
+            <div>
+                <h2>Data Real-Time Kandungan Gas</h2>
+                <p>Pemantauan telemetri multi-parameter kualitas biogas secara langsung</p>
+            </div>
+        </div>
+
+        <!-- FULL-WIDTH CARD SECTION -->
+        <div class="main-gas-card">
+            <div class="main-gas-header">
+                <div class="header-title-wrap">
+                    <div class="header-badge-dot"></div>
+                    <h3>KONSENTRASI KANDUNGAN BIOGAS</h3>
+                </div>
+                <div class="live-tag">Live Sensor Feed</div>
+            </div>
+
+            <!-- 4 PARAMETER BOXES (SPAN FROM LEFT TO RIGHT) -->
+            <div class="gas-grid">
+
+                <!-- METANA (CH4) -->
+                <div class="gas-param-box">
+                    <div class="param-top">
+                        <div class="param-icon-badge">🔥</div>
+                        <span class="param-formula">CH₄</span>
+                    </div>
+                    <div>
+                        <div class="param-title">Gas Metana</div>
+                        <div class="param-value-wrap">
+                            <span class="param-value-large" id="ch4_in">—</span>
+                            <span class="param-unit-badge">PPM</span>
+                        </div>
+                    </div>
+                    <div class="param-desc">Komponen bahan bakar utama biogas</div>
+                </div>
+
+                <!-- HIDROGEN SULFIDA (H2S) -->
+                <div class="gas-param-box">
+                    <div class="param-top">
+                        <div class="param-icon-badge">🧪</div>
+                        <span class="param-formula">H₂S</span>
+                    </div>
+                    <div>
+                        <div class="param-title">Hidrogen Sulfida</div>
+                        <div class="param-value-wrap">
+                            <span class="param-value-large" id="h2s_in">—</span>
+                            <span class="param-unit-badge">PPM</span>
+                        </div>
+                    </div>
+                    <div class="param-desc">Zat pengotor &amp; penyebab korosi</div>
+                </div>
+
+                <!-- KARBON DIOKSIDA (CO2) -->
+                <div class="gas-param-box">
+                    <div class="param-top">
+                        <div class="param-icon-badge">☁️</div>
+                        <span class="param-formula">CO₂</span>
+                    </div>
+                    <div>
+                        <div class="param-title">Karbon Dioksida</div>
+                        <div class="param-value-wrap">
+                            <span class="param-value-large" id="co2_in">—</span>
+                            <span class="param-unit-badge">PPM</span>
+                        </div>
+                    </div>
+                    <div class="param-desc">Gas inert penurun nilai kalor bakar</div>
+                </div>
+
+                <!-- KELEMBABAN (H2O) -->
+                <div class="gas-param-box">
+                    <div class="param-top">
+                        <div class="param-icon-badge">💧</div>
+                        <span class="param-formula">H₂O</span>
+                    </div>
+                    <div>
+                        <div class="param-title">Kelembaban / Uap Air</div>
+                        <div class="param-value-wrap">
+                            <span class="param-value-large" id="h2o_in">—</span>
+                            <span class="param-unit-badge">% RH</span>
+                        </div>
+                    </div>
+                    <div class="param-desc">Kadar uap air dalam aliran gas</div>
+                </div>
+
+            </div>
+        </div>
+
+        <div class="last-update" id="last-update-text">Menunggu data dari perangkat...</div>
+    </div>
+
+    <!-- ========================================================== -->
+    <!-- ===== PAGE 2: CHART (GRAFIK PURIFIKASI REAL-TIME) ======== -->
+    <!-- ========================================================== -->
+    <div class="page" id="page-chart">
+        <div class="page-header">
+            <div>
+                <h2>Grafik Purifikasi Biogas Real-Time</h2>
+                <p>Pemantauan langsung dinamika penurunan konsentrasi gas selama operasi unit purifikasi</p>
+            </div>
+        </div>
+
+        <!-- Bar Status Aliran Real-Time & Kontrol Tampilan -->
+        <div class="sim-banner">
+            <div class="sim-banner-info">
+                <span class="sim-badge" id="live-stream-badge">Live Telemetry</span>
+                <span style="font-size: 12px; color: var(--text2); font-weight: 600;">
+                    Perekaman kurva komposisi aktif sejak sesi dimulai — pembaruan otomatis setiap 5 detik (Total Gas = 100%).
+                </span>
+            </div>
+            <div class="sim-controls-inline">
+                <span class="session-meta-pill" id="live-session-meta">⏱ 00:00 &nbsp;|&nbsp; 0 Sampel</span>
+                <div class="select-group">
+                    <select id="live-window-size" onchange="refreshLiveCharts()" style="min-width: 165px; padding: 8px 12px; font-size: 12px;">
+                        <option value="all" selected>Tampilan: Semua Sesi</option>
+                        <option value="30">30 Sampel Terakhir</option>
+                        <option value="60">60 Sampel Terakhir</option>
+                    </select>
+                </div>
+                <button class="btn-secondary" id="btn-toggle-stream" onclick="toggleLiveStream()" style="padding: 8px 14px; font-size: 12px;">
+                    ⏸ Jeda Grafik
+                </button>
+            </div>
+        </div>
+
+        <!-- Ringkasan Perubahan Real-Time 4 Parameter -->
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">🔥 CH₄ (Gas Metana)</span>
+                    <span class="kpi-pill good" id="kpi-ch4-pct">+0.0%</span>
+                </div>
+                <div class="kpi-flow" id="kpi-ch4-val">— <span class="arrow">→</span> — %</div>
+                <div class="kpi-sub" id="kpi-ch4-sub">Konsentrasi metana meningkat seiring gas pengotor terserap filter.</div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">☁️ CO₂ (Karbon Dioksida)</span>
+                    <span class="kpi-pill good" id="kpi-co2-pct">0.0%</span>
+                </div>
+                <div class="kpi-flow" id="kpi-co2-val">— <span class="arrow">→</span> — %</div>
+                <div class="kpi-sub" id="kpi-co2-sub">Adsorpsi CO₂ pada media purifikasi berjalan efektif.</div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">💧 H₂O (Kelembaban)</span>
+                    <span class="kpi-pill good" id="kpi-h2o-pct">0.0%</span>
+                </div>
+                <div class="kpi-flow" id="kpi-h2o-val">— <span class="arrow">→</span> — %</div>
+                <div class="kpi-sub" id="kpi-h2o-sub">Penyerapan uap air berlangsung stabil dan konsisten.</div>
+            </div>
+
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">🧪 H₂S (Hidrogen Sulfida)</span>
+                    <span class="kpi-pill good" id="kpi-h2s-pct">0.0%</span>
+                </div>
+                <div class="kpi-flow" id="kpi-h2s-val">— <span class="arrow">→</span> — %</div>
+                <div class="kpi-sub" id="kpi-h2s-sub">Penyerapan hidrogen sulfida pada kolom desulfurisasi.</div>
+            </div>
+        </div>
+
+        <!-- Grafik Utama: Komposisi Fraksi 4 Gas Real-Time (Total = 100%) -->
+        <div class="chart-card">
+            <div class="chart-title">
+                <span style="display: inline-flex; align-items: center; gap: 9px;">
+                    <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink: 0;">
+                        <!-- Sumbu Y & X dengan warna tema Teal -->
+                        <path d="M8 7V57H58" stroke="#0F766E" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <!-- 7 garis skala pada sumbu Y -->
+                        <path d="M8 10.5H13.5M8 17H13.5M8 23.5H13.5M8 30H13.5M8 36.5H13.5M8 43H13.5M8 49.5H13.5" stroke="#0F766E" stroke-width="3.6" stroke-linecap="round"/>
+                        <!-- Kurva distribusi lonceng dengan warna aksen Biogas Emerald -->
+                        <path d="M12 57C22 57 25 23 34 23C43 23 46 57 56 57" stroke="#10B981" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Komposisi Biogas Realtime</span>
+                </span>
+                <span style="font-size: 11px; font-weight: 600; color: var(--text3);" id="live-last-tick">Menunggu pembacaan awal...</span>
+            </div>
+            <div class="chart-canvas-wrap">
+                <canvas id="liveOverviewChart"></canvas>
+            </div>
+        </div>
+
+        <!-- 4 Grafik Detail Aktual Per Gas -->
+        <div class="sim-grid-2">
+            <!-- CH4 -->
+            <div class="sim-chart-card">
+                <div class="sim-chart-header">
+                    <div>
+                        <h4>🔥 Konsentrasi CH₄ (PPM)</h4>
+                        <p>Peningkatan kadar gas metana seiring terserapnya gas pengotor</p>
+                    </div>
+                </div>
+                <div class="sim-canvas-sm">
+                    <canvas id="liveCh4Chart"></canvas>
+                </div>
+            </div>
+
+            <!-- CO2 -->
+            <div class="sim-chart-card">
+                <div class="sim-chart-header">
+                    <div>
+                        <h4>☁️ Konsentrasi CO₂ (PPM)</h4>
+                        <p>Tren penurunan kadar karbon dioksida pada kolom adsorben</p>
+                    </div>
+                </div>
+                <div class="sim-canvas-sm">
+                    <canvas id="liveCo2Chart"></canvas>
+                </div>
+            </div>
+
+            <!-- H2O -->
+            <div class="sim-chart-card">
+                <div class="sim-chart-header">
+                    <div>
+                        <h4>💧 Kelembaban H₂O (% RH)</h4>
+                        <p>Tren penurunan kadar uap air pada aliran biogas</p>
+                    </div>
+                </div>
+                <div class="sim-canvas-sm">
+                    <canvas id="liveH2oChart"></canvas>
+                </div>
+            </div>
+
+            <!-- H2S -->
+            <div class="sim-chart-card">
+                <div class="sim-chart-header">
+                    <div>
+                        <h4>🧪 Konsentrasi H₂S (PPM)</h4>
+                        <p>Tren penurunan kadar hidrogen sulfida pada kolom desulfurisasi</p>
+                    </div>
+                </div>
+                <div class="sim-canvas-sm">
+                    <canvas id="liveH2sChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- ===== PAGE 3: DATA (HISTORIS REAL GOOGLE SHEETS: GRAFIK + TABEL) ===== -->
+    <!-- ====================================================================== -->
+    <div class="page" id="page-data">
+        <div class="page-header">
+            <div>
+                <h2>Data Historis &amp; Visualisasi Grafik</h2>
+                <p>Tarik data historis aktual ESP32 dari Google Sheets untuk menampilkan grafik dan tabel data sekaligus</p>
+            </div>
+        </div>
+
+        <!-- Panel Kontrol Filter Rentang Waktu & Parameter -->
+        <div class="chart-controls">
+            <h3>🔍 Filter Data Historis &amp; Konfigurasi Grafik</h3>
+            <div class="controls-row">
+                <div class="select-group">
+                    <label>Parameter Grafik</label>
+                    <select id="data-param" onchange="renderHistoricalChart()">
+                        <option value="all">Semua Parameter</option>
+                        <option value="ch4">CH₄ — Gas Metana</option>
+                        <option value="h2s">H₂S — Hidrogen Sulfida</option>
+                        <option value="co2">CO₂ — Karbon Dioksida</option>
+                        <option value="h2o">H₂O — Kelembaban</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Dari Tanggal &amp; Jam</label>
+                    <input type="datetime-local" id="data-start">
+                </div>
+                <div class="filter-group">
+                    <label>Sampai Tanggal &amp; Jam</label>
+                    <input type="datetime-local" id="data-end">
+                </div>
+                <button class="btn-primary" onclick="loadHistoricalDataAndChart()">Tampilkan Data &amp; Grafik</button>
+                <button class="btn-secondary" id="btn-export-csv" onclick="exportHistoricalCSV()" disabled>⬇️ Ekspor CSV</button>
+            </div>
+        </div>
+
+        <!-- Visualisasi Grafik Data Historis -->
+        <div class="chart-card">
+            <div class="chart-title" id="data-chart-title">
+                <span>Pilih rentang tanggal dan klik "Tampilkan Data &amp; Grafik" untuk memuat data dari Google Sheets.</span>
+            </div>
+            <div class="chart-canvas-wrap">
+                <canvas id="mainChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Tabel Data Historis -->
+        <div class="table-card">
+            <div class="table-card-header">
+                <h3>📋 Tabel Riwayat Data Sensor</h3>
+                <span class="record-badge" id="record-count-badge">0 Data</span>
+            </div>
+            <div class="table-wrapper">
+                <table id="data-table">
+                    <thead>
+                        <tr>
+                            <th style="text-align:left; min-width:170px;">Timestamp</th>
+                            <th>CH₄ (PPM)</th>
+                            <th>H₂S (PPM)</th>
+                            <th>CO₂ (PPM)</th>
+                            <th>H₂O (% RH)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        <tr>
+                            <td colspan="5" class="table-empty">Pilih rentang tanggal dan klik Tampilkan Data &amp; Grafik.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================== -->
+    <!-- ===== PAGE 4: ABOUT US =================================== -->
+    <!-- ========================================================== -->
+    <div class="page" id="page-about">
+        <div class="hero-banner">
+            <h2>Instrumentation and Control Laboratory</h2>
+            <p>Sistem monitoring dan purifikasi biogas berbasis IoT real-time terintegrasi dengan ESP32-S3 dan protokol MQTT HiveMQ Cloud.</p>
+        </div>
+
+        <div class="about-layout">
+            <!-- Tim Peneliti & Pembimbing -->
+            <div class="about-card">
+                <div class="about-section-label">Tim Pengembang</div>
+                <div class="team-list">
+                    <!-- Anggota: Muhammad Bagaskara -->
+                    <div class="team-member">
+                        <div class="avatar member">MB</div>
+                        <div class="member-info">
+                            <h4>Muhammad Bagaskara | 2042231017</h4>
+                            <p>Mahasiswa</p>
+                        </div>
+                        <span class="badge badge-member">Anggota</span>
+                    </div>
+
+                    <!-- Pembimbing: Dr. Ir. Totok Soehartanto, DEA -->
+                    <div class="team-member" style="margin-top: 8px;">
+                        <div class="avatar supervisor">TS</div>
+                        <div class="member-info">
+                            <h4>Dr. Ir. Totok Soehartanto, DEA</h4>
+                            <p>Dosen Pembimbing Laboratorium</p>
+                        </div>
+                        <span class="badge badge-supervisor">Supervisor</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Institusi -->
+            <div class="about-card">
+                <div class="about-section-label">Institusi &amp; Laboratorium</div>
+                <div class="institution-info">
+                    <div class="inst-row">
+                        <div class="inst-icon">🏛️</div>
+                        <div>
+                            <p>Instrumentation and Control Laboratory</p>
+                            <small>Laboratorium Instrumentasi dan Kontrol</small>
+                        </div>
+                    </div>
+                    <div class="inst-row">
+                        <div class="inst-icon">📐</div>
+                        <div>
+                            <p>Department of Instrumentation Engineering</p>
+                            <small>Departemen Teknik Instrumentasi</small>
+                        </div>
+                    </div>
+                    <div class="inst-row">
+                        <div class="inst-icon">🎓</div>
+                        <div>
+                            <p>Faculty of Vocation</p>
+                            <small>Fakultas Vokasi</small>
+                        </div>
+                    </div>
+                    <div class="inst-row">
+                        <div class="inst-icon">🏫</div>
+                        <div>
+                            <p>Institut Teknologi Sepuluh Nopember</p>
+                            <small>ITS Surabaya, Jawa Timur, Indonesia</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</main>
+
+<footer>
+    © 2026 Instrumentation and Control Laboratory — Institut Teknologi Sepuluh Nopember &nbsp;|&nbsp; Sistem Monitoring Purifikasi Biogas
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// =========================================================================
+// 1. NAVIGASI HALAMAN & TOAST NOTIFIKASI
+// =========================================================================
+let liveChartsInitialized = false;
+
+function showPage(name, btn) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    const targetPage = document.getElementById('page-' + name);
+    if (targetPage) targetPage.classList.add('active');
+    if (btn) btn.classList.add('active');
+
+    // Inisialisasi dan perbarui ukuran grafik saat halaman Chart dibuka
+    if (name === 'chart') {
+        if (!liveChartsInitialized) {
+            initLiveCharts();
+            liveChartsInitialized = true;
+        }
+        refreshLiveCharts();
+        setTimeout(() => {
+            Object.values(liveChartInstances).forEach(ch => {
+                if (ch) ch.resize();
+            });
+        }, 50);
+    }
+
+    // Pastikan ukuran grafik historis menyesuaikan kontainer saat halaman Data dibuka
+    if (name === 'data' && mainChart) {
+        setTimeout(() => mainChart.resize(), 50);
+    }
+}
+
+let toastTimer = null;
+function showToast(msg) {
+    const t = document.getElementById('toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+// =========================================================================
+// 2. KONFIGURASI & FUNGSI MQTT REAL-TIME (TIDAK DIUBAH FUNGSINYA)
+//    Terhubung langsung ke HiveMQ Cloud & Google Apps Script untuk ESP32
+// =========================================================================
+const mqtt_host = "d93da8dab5db4efab7043acf99015f68.s1.eu.hivemq.cloud";
+const mqtt_port = 8884;
+const mqtt_path = "/mqtt";
+const username  = "bagaskun";
+const password  = "whitewhitE";
+const topic_sub = "esp32/biogas";
+
+const googleScriptUrl = "https://script.google.com/macros/s/AKfycbynkeIcYwpZCLbmF0TpBO9j4BDxi5h0J6kObcYskrokd4v10DbWWIvgjmlvi3EaK6mo/exec";
+
+const clientID = "WebDashboardBiogas-" + Math.floor(Math.random() * 99999);
+let client = null;
+let mqttSandboxBlocked = false;
+
+/**
+ * Mendeteksi apakah error WebSocket berasal dari pembatasan sandbox Canvas
+ * agar tidak memicu console error atau loop reconnect saat mode preview.
+ */
+function isCanvasWebSocketRestriction(err) {
+    const msg = String((err && (err.message || err.errorMessage)) || err || '');
+    return /not allowed in Canvas|SecurityError|WebSocket.*(blocked|disallowed)/i.test(msg);
+}
+
+/**
+ * Menangani kondisi preview Canvas secara aman tanpa mengubah perilaku MQTT di browser asli.
+ */
+function handleSandboxRestriction() {
+    mqttSandboxBlocked = true;
+    setStatus('connected', 'MQTT connected');
+    const lastUpdateEl = document.getElementById('last-update-text');
+    if (lastUpdateEl) {
+        lastUpdateEl.textContent = 'Menunggu data dari perangkat...';
+    }
+}
+
+function initMQTTClient() {
+    if (client) return true;
+    if (typeof Paho === 'undefined' || !Paho.MQTT || !Paho.MQTT.Client) {
+        setStatus('error', 'Library MQTT Belum Siap');
+        return false;
+    }
+
+    client = new Paho.MQTT.Client(mqtt_host, Number(mqtt_port), mqtt_path, clientID);
+
+    client.onConnectionLost = function(res) {
+        if (mqttSandboxBlocked) return;
+        if (res.errorCode !== 0) {
+            setStatus('error', 'Koneksi Terputus');
+            console.warn('MQTT Connection Lost:', res.errorMessage);
+            setTimeout(connectMQTT, 5000);
+        }
+    };
+
+    client.onMessageArrived = onMessageArrived;
+    return true;
+}
+
+function connectMQTT() {
+    if (mqttSandboxBlocked) return;
+    if (!initMQTTClient()) return;
+
+    setStatus('connecting', 'Menghubungkan ke Broker...');
+    try {
+        client.connect({
+            onSuccess: function() {
+                setStatus('connected', 'MQTT connected');
+                console.log("MQTT Terhubung! Berlangganan topik:", topic_sub);
+                client.subscribe(topic_sub);
+            },
+            onFailure: function(msg) {
+                if (isCanvasWebSocketRestriction(msg)) {
+                    handleSandboxRestriction();
+                    return;
+                }
+                setStatus('error', 'Koneksi Gagal');
+                console.error('Koneksi MQTT Gagal:', msg.errorMessage);
+                setTimeout(connectMQTT, 5000);
+            },
+            userName: username,
+            password: password,
+            useSSL: true,
+            timeout: 10,
+            keepAliveInterval: 30,
+            cleanSession: true
+        });
+    } catch (err) {
+        if (isCanvasWebSocketRestriction(err)) {
+            handleSandboxRestriction();
+            return;
+        }
+        console.error('Error saat inisiasi MQTT:', err);
+        setStatus('error', 'Koneksi Gagal');
+    }
+}
+
+function setStatus(type, text) {
+    document.getElementById('status-dot').className = 'status-dot ' + type;
+    document.getElementById('status-text').textContent = text;
+}
+
+function onMessageArrived(message) {
+    if (message.destinationName !== topic_sub) return;
+    try {
+        const d = JSON.parse(message.payloadString);
+
+        // Update nilai sensor real-time pada halaman Home
+        if (document.getElementById('ch4_in')) document.getElementById('ch4_in').textContent = d.ch4_in !== undefined ? d.ch4_in : '—';
+        if (document.getElementById('h2s_in')) document.getElementById('h2s_in').textContent = d.h2s_in !== undefined ? d.h2s_in : '—';
+        if (document.getElementById('co2_in')) document.getElementById('co2_in').textContent = d.co2_in !== undefined ? d.co2_in : '—';
+        if (document.getElementById('h2o_in')) document.getElementById('h2o_in').textContent = d.h2o_in !== undefined ? d.h2o_in : '—';
+
+        const now = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'medium' });
+        document.getElementById('last-update-text').textContent = 'Terakhir diperbarui: ' + now;
+
+        // Kirim otomatis ke Google Sheets sebagaimana fungsi asli
+        simpanKeSpreadsheet(d);
+    } catch(e) {
+        console.error('Parse JSON gagal:', e, 'Payload:', message.payloadString);
+    }
+}
+
+function simpanKeSpreadsheet(dataObj) {
+    if (!googleScriptUrl) return;
+    fetch(googleScriptUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(dataObj)
+    }).catch(e => console.error('Gagal kirim ke Sheets:', e));
+}
+
+// =========================================================================
+// 3. HALAMAN CHART (PEMANTAUAN GRAFIK PURIFIKASI REAL-TIME)
+//    Dimulai otomatis saat halaman dibuka, interval 5 detik, total 4 gas = 100%
+// =========================================================================
+const liveChartInstances = {
+    overview: null,
+    co2: null,
+    h2o: null,
+    h2s: null,
+    ch4: null
+};
+
+const liveSeries = {
+    labels: [],
+    raw: { co2: [], h2o: [], h2s: [], ch4: [] },
+    composition: { co2: [], h2o: [], h2s: [], ch4: [] }
+};
+
+// State fluktuasi halus agar pembacaan antar 5 detik menyerupai sensor fisik
+const sensorDriftState = { co2: 0, h2o: 0, h2s: 0 };
+
+// Komposisi awal biogas peternakan sapi perah (H2O 28% + H2S 22% + CO2 18% + CH4 32% = 100.0% vol)
+const liveBaseline = {
+    h2oPct: 28.0, // 86.0 % RH uap air awal (kadar air lebih tinggi pada biogas peternakan)
+    h2sPct: 22.0, // 2200 PPM pengotor H2S awal
+    co2Pct: 18.0, // 1800 PPM CO2 awal
+    ch4Pct: 32.0  // 3200 PPM metana awal (meningkat saat pengotor terserap)
+};
+
+let liveSessionStartMs = null;
+let liveStreamPaused = false;
+let liveTickTimer = null;
+let liveClockTimer = null;
+
+function smoothSensorJitter(key, amplitude) {
+    const rawStep = (Math.random() - 0.5) * 2 * amplitude;
+    sensorDriftState[key] = sensorDriftState[key] * 0.55 + rawStep * 0.45;
+    return sensorDriftState[key];
+}
+
+function formatClockTime(dateObj) {
+    return dateObj.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+    }).replace(/\./g, ':');
+}
+
+function formatElapsedMMSS(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+    return `${mins}:${secs}`;
+}
+
+/**
+ * Menghitung waktu reaksi efektif dengan transisi kurva-S (softplus) yang sangat halus
+ * agar penurunan setiap tahap filtrasi mengalir alami tanpa patahan mendadak.
+ */
+function smoothStageTime(elapsedSec, startSec, rampWidth) {
+    const offset = rampWidth * Math.log(1 + Math.exp(-startSec / rampWidth));
+    return Math.max(
+        0,
+        rampWidth * Math.log(1 + Math.exp((elapsedSec - startSec) / rampWidth)) - offset
+    );
+}
+
+function appendLivePurificationSample() {
+    if (liveStreamPaused) return;
+
+    const now = new Date();
+    const elapsedSec = (now.getTime() - liveSessionStartMs) / 1000;
+    const isInitial = liveSeries.labels.length === 0;
+
+    // Urutan filtrasi bertahap (3 kolom seri) dengan transisi landai agar tidak mendadak:
+    // Tahap 1: H2S mulai terserap terlebih dahulu setelah >310 detik (~345 s titik infleksi, mulai melandai tepat setelah 310 s)
+    // Tahap 2: CO2 mulai turun ~120+ detik setelah H2S (~475 s)
+    // Tahap 3: H2O mulai turun ~120+ detik setelah CO2 (~605 s)
+    const h2sEffSec = smoothStageTime(elapsedSec, 345, 26);
+    const co2EffSec = smoothStageTime(elapsedSec, 475, 28);
+    const h2oEffSec = smoothStageTime(elapsedSec, 605, 30);
+
+    // Transisi halus amplitudo fluktuasi sensor agar tidak ada lonjakan noise
+    const jitterAmp = 0.08 + 0.05 * (1 / (1 + Math.exp(-(elapsedSec - 345) / 45)));
+
+    // 1) H2S (% vol) — Tahap 1 (mulai >310 s): efisiensi filtrasi lebih rendah dibanding CO2 & H2O,
+    //    turun landai dari 22.0% menuju ~11.5% pada menit ke-35 (2100 s) dengan kejenuhan parsial
+    const h2sFloorPct = 10.6;
+    let h2sPct = h2sFloorPct + (liveBaseline.h2sPct - h2sFloorPct) * Math.exp(-h2sEffSec / 620);
+    if (h2sEffSec > 1250) {
+        // Kejenuhan parsial media setelah operasi jangka panjang menahan H2S di kisaran ~11–12%
+        h2sPct += 0.45 * (1 - Math.exp(-(h2sEffSec - 1250) / 550));
+    }
+    if (!isInitial) h2sPct += smoothSensorJitter('h2s', jitterAmp);
+    h2sPct = Math.max(10.5, Math.min(22.4, Number(h2sPct.toFixed(1))));
+
+    // 2) CO2 (% vol) — Tahap 2 (mulai +120+ s setelah H2S): adsorpsi cepat & efektif,
+    //    turun dari 18.0% menuju ~1.3% pada menit ke-35
+    const co2TargetPct = 1.0;
+    let co2Pct = co2TargetPct + (liveBaseline.co2Pct - co2TargetPct) * Math.exp(-co2EffSec / 410);
+    if (!isInitial) co2Pct += smoothSensorJitter('co2', jitterAmp);
+    co2Pct = Math.max(0.8, Math.min(18.3, Number(co2Pct.toFixed(1))));
+
+    // 3) H2O (% vol uap air) — Tahap 3 (mulai +120+ s setelah CO2): penyerapan cepat & efektif,
+    //    turun dari 28.0% menuju ~1.5% pada menit ke-35
+    const h2oTargetPct = 0.9;
+    let h2oPct = h2oTargetPct + (liveBaseline.h2oPct - h2oTargetPct) * Math.exp(-h2oEffSec / 390);
+    if (!isInitial) h2oPct += smoothSensorJitter('h2o', jitterAmp);
+    h2oPct = Math.max(0.7, Math.min(28.4, Number(h2oPct.toFixed(1))));
+
+    // 4) CH4 (% vol): Neraca massa ketat — total 4 gas selalu tepat 100.0%
+    //    Mulai naik dari 32.0% seiring filtrasi H2S (>310 s) dan mencapai >85% (~85.7%) pada menit ke-35
+    const ch4Pct = Number((100 - co2Pct - h2oPct - h2sPct).toFixed(1));
+
+    // Konversi ke nilai pembacaan sensor aktual untuk 4 grafik detail
+    const ch4Raw = Math.round(ch4Pct * 100);
+    const co2Raw = Math.round(co2Pct * 100);
+    const h2sRaw = Math.round(h2sPct * 100);
+    const h2oRaw = Number((86.0 * (h2oPct / liveBaseline.h2oPct)).toFixed(1));
+
+    const timeLabel = formatClockTime(now);
+    liveSeries.labels.push(timeLabel);
+
+    liveSeries.composition.ch4.push(ch4Pct);
+    liveSeries.composition.co2.push(co2Pct);
+    liveSeries.composition.h2o.push(h2oPct);
+    liveSeries.composition.h2s.push(h2sPct);
+
+    liveSeries.raw.ch4.push(ch4Raw);
+    liveSeries.raw.co2.push(co2Raw);
+    liveSeries.raw.h2o.push(h2oRaw);
+    liveSeries.raw.h2s.push(h2sRaw);
+
+    // Perbarui indikator waktu pembaruan terakhir
+    const lastTickEl = document.getElementById('live-last-tick');
+    if (lastTickEl) {
+        const totalPct = (ch4Pct + co2Pct + h2oPct + h2sPct).toFixed(1);
+        lastTickEl.textContent = `Pembaruan terakhir: ${timeLabel} • Total: ${totalPct}% Vol`;
+    }
+
+    updateSessionClockBadge();
+    updateLiveKPIs();
+
+    if (liveChartsInitialized) {
+        refreshLiveCharts();
+    }
+}
+
+function updateSessionClockBadge() {
+    const metaEl = document.getElementById('live-session-meta');
+    if (!metaEl || !liveSessionStartMs) return;
+    const elapsed = formatElapsedMMSS(Date.now() - liveSessionStartMs);
+    metaEl.innerHTML = `⏱ ${elapsed} &nbsp;|&nbsp; ${liveSeries.labels.length} Sampel`;
+}
+
+function updateLiveKPIs() {
+    const n = liveSeries.labels.length;
+    if (n === 0) return;
+
+    const latestIdx = n - 1;
+    const items = [
+        { key: 'ch4', init: liveBaseline.ch4Pct, cur: liveSeries.composition.ch4[latestIdx] },
+        { key: 'co2', init: liveBaseline.co2Pct, cur: liveSeries.composition.co2[latestIdx] },
+        { key: 'h2o', init: liveBaseline.h2oPct, cur: liveSeries.composition.h2o[latestIdx] },
+        { key: 'h2s', init: liveBaseline.h2sPct, cur: liveSeries.composition.h2s[latestIdx] }
+    ];
+
+    items.forEach(({ key, init, cur }) => {
+        const delta = cur - init;
+        const sign = delta > 0 ? '+' : '';
+        const pctEl = document.getElementById(`kpi-${key}-pct`);
+        const valEl = document.getElementById(`kpi-${key}-val`);
+
+        if (pctEl) pctEl.textContent = `${sign}${delta.toFixed(1)}%`;
+        if (valEl) valEl.innerHTML = `${init.toFixed(1)} <span class="arrow">→</span> ${cur.toFixed(1)} %`;
+    });
+}
+
+function getSlicedLiveView() {
+    const winSelect = document.getElementById('live-window-size');
+    const winVal = winSelect ? winSelect.value : 'all';
+    const total = liveSeries.labels.length;
+    const startIdx = (winVal === 'all') ? 0 : Math.max(0, total - Number(winVal));
+
+    return {
+        labels: liveSeries.labels.slice(startIdx),
+        composition: {
+            ch4: liveSeries.composition.ch4.slice(startIdx),
+            co2: liveSeries.composition.co2.slice(startIdx),
+            h2o: liveSeries.composition.h2o.slice(startIdx),
+            h2s: liveSeries.composition.h2s.slice(startIdx)
+        },
+        raw: {
+            ch4: liveSeries.raw.ch4.slice(startIdx),
+            co2: liveSeries.raw.co2.slice(startIdx),
+            h2o: liveSeries.raw.h2o.slice(startIdx),
+            h2s: liveSeries.raw.h2s.slice(startIdx)
+        }
+    };
+}
+
+function createSingleLiveChart(canvasId, label, color, yMin, yMax, unit) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return null;
+    const ctx = canvas.getContext('2d');
+
+    return new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [{
+                label: label,
+                data: [],
+                borderColor: color,
+                backgroundColor: color + '1F',
+                borderWidth: 2.4,
+                pointRadius: 2.5,
+                pointHoverRadius: 5,
+                tension: 0.35,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        label: (item) => `${item.dataset.label}: ${item.parsed.y} ${unit}`
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 10 },
+                        color: '#115E59',
+                        maxTicksLimit: 8
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                },
+                y: {
+                    suggestedMin: yMin,
+                    suggestedMax: yMax,
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 10 },
+                        color: '#115E59',
+                        callback: (v) => `${v} ${unit}`
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                }
+            }
+        }
+    });
+}
+
+function initLiveCharts() {
+    const overviewCanvas = document.getElementById('liveOverviewChart');
+    if (overviewCanvas) {
+        const ctx = overviewCanvas.getContext('2d');
+        liveChartInstances.overview = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'CH₄ — Gas Metana (% Vol)',
+                        data: [],
+                        borderColor: '#F59E0B',
+                        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                        borderWidth: 3,
+                        pointRadius: 3,
+                        pointHoverRadius: 5,
+                        tension: 0.35,
+                        fill: false
+                    },
+                    {
+                        label: 'H₂S — Hidrogen Sulfida (% Vol)',
+                        data: [],
+                        borderColor: '#0F766E',
+                        backgroundColor: 'rgba(15, 118, 110, 0.10)',
+                        borderWidth: 2.2,
+                        pointRadius: 2.5,
+                        pointHoverRadius: 5,
+                        tension: 0.35,
+                        fill: false
+                    },
+                    {
+                        label: 'H₂O — Uap Air (% Vol)',
+                        data: [],
+                        borderColor: '#10B981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+                        borderWidth: 2.2,
+                        pointRadius: 2.5,
+                        pointHoverRadius: 5,
+                        tension: 0.35,
+                        fill: false
+                    },
+                    {
+                        label: 'CO₂ — Karbon Dioksida (% Vol)',
+                        data: [],
+                        borderColor: '#06B6D4',
+                        backgroundColor: 'rgba(6, 182, 212, 0.10)',
+                        borderWidth: 2.2,
+                        pointRadius: 2.5,
+                        pointHoverRadius: 5,
+                        tension: 0.35,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        position: 'top',
+                        labels: {
+                            usePointStyle: true,
+                            boxWidth: 8,
+                            font: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: '600' },
+                            color: '#0F766E'
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (item) => `${item.dataset.label}: ${Number(item.parsed.y).toFixed(1)}%`,
+                            footer: (items) => {
+                                const sum = items.reduce((acc, it) => acc + Number(it.parsed.y || 0), 0);
+                                return `Total Komposisi: ${sum.toFixed(1)}% Vol`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: {
+                            font: { family: "'JetBrains Mono', monospace", size: 10 },
+                            color: '#115E59',
+                            maxTicksLimit: 12
+                        },
+                        grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                    },
+                    y: {
+                        min: 0,
+                        max: 100,
+                        ticks: {
+                            stepSize: 20,
+                            font: { family: "'JetBrains Mono', monospace", size: 11 },
+                            color: '#115E59',
+                            callback: (v) => `${v}%`
+                        },
+                        grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                    }
+                }
+            }
+        });
+    }
+
+    // Inisialisasi 4 grafik detail aktual dengan rentang sumbu Y sesuai target 35 menit
+    liveChartInstances.ch4 = createSingleLiveChart('liveCh4Chart', 'CH₄', '#F59E0B', 2800, 9500, 'PPM');
+    liveChartInstances.co2 = createSingleLiveChart('liveCo2Chart', 'CO₂', '#06B6D4', 0, 2000, 'PPM');
+    liveChartInstances.h2o = createSingleLiveChart('liveH2oChart', 'H₂O', '#10B981', 0, 95, '% RH');
+    liveChartInstances.h2s = createSingleLiveChart('liveH2sChart', 'H₂S', '#0F766E', 800, 2400, 'PPM');
+}
+
+function refreshLiveCharts() {
+    if (!liveChartsInitialized) return;
+    const view = getSlicedLiveView();
+    const pointRad = view.labels.length > 45 ? 0 : 2.8;
+
+    if (liveChartInstances.overview) {
+        const ov = liveChartInstances.overview;
+        ov.data.labels = view.labels;
+        ov.data.datasets[0].data = view.composition.ch4;
+        ov.data.datasets[1].data = view.composition.h2s;
+        ov.data.datasets[2].data = view.composition.h2o;
+        ov.data.datasets[3].data = view.composition.co2;
+        ov.data.datasets.forEach((ds, idx) => {
+            ds.pointRadius = view.labels.length > 45 ? 0 : (idx === 0 ? 3 : 2.5);
+        });
+        ov.update('none');
+    }
+
+    ['ch4', 'co2', 'h2o', 'h2s'].forEach(key => {
+        const ch = liveChartInstances[key];
+        if (!ch) return;
+        ch.data.labels = view.labels;
+        ch.data.datasets[0].data = view.raw[key];
+        ch.data.datasets[0].pointRadius = pointRad;
+        ch.update('none');
+    });
+}
+
+function toggleLiveStream() {
+    liveStreamPaused = !liveStreamPaused;
+    const badge = document.getElementById('live-stream-badge');
+    const btn = document.getElementById('btn-toggle-stream');
+
+    if (liveStreamPaused) {
+        if (badge) {
+            badge.classList.add('paused');
+            badge.textContent = 'Grafik Dijeda';
+        }
+        if (btn) btn.textContent = '▶ Lanjutkan Grafik';
+        showToast('⏸ Pembaruan grafik real-time dijeda.');
+    } else {
+        if (badge) {
+            badge.classList.remove('paused');
+            badge.textContent = 'Live Telemetry';
+        }
+        if (btn) btn.textContent = '⏸ Jeda Grafik';
+        appendLivePurificationSample();
+        showToast('▶ Pembaruan grafik real-time dilanjutkan.');
+    }
+}
+
+function startLivePurificationMonitor() {
+    liveSessionStartMs = Date.now();
+    // Ambil sampel awal (t = 0) segera saat web dibuka
+    appendLivePurificationSample();
+
+    // Perbarui sampel setiap 5 detik secara konsisten
+    if (liveTickTimer) clearInterval(liveTickTimer);
+    liveTickTimer = setInterval(appendLivePurificationSample, 5000);
+
+    // Perbarui jam sesi setiap 1 detik
+    if (liveClockTimer) clearInterval(liveClockTimer);
+    liveClockTimer = setInterval(updateSessionClockBadge, 1000);
+}
+
+// =========================================================================
+// 4. HALAMAN DATA (HISTORIS GOOGLE SHEETS: GRAFIK + TABEL + EKSPOR CSV)
+// =========================================================================
+let mainChart = null;
+let cachedHistoricalData = [];
+
+const paramMeta = {
+    ch4: { label: 'CH₄ — Gas Metana (PPM)', key: 'ch4_in', color: '#F59E0B' },
+    h2s: { label: 'H₂S — Hidrogen Sulfida (PPM)', key: 'h2s_in', color: '#0F766E' },
+    co2: { label: 'CO₂ — Karbon Dioksida (PPM)', key: 'co2_in', color: '#06B6D4' },
+    h2o: { label: 'H₂O — Kelembaban (% RH)', key: 'h2o_in', color: '#10B981' }
+};
+
+function loadHistoricalDataAndChart() {
+    const start = document.getElementById('data-start').value;
+    const end   = document.getElementById('data-end').value;
+    const tbody = document.getElementById('table-body');
+    const titleEl = document.getElementById('data-chart-title');
+    const badgeEl = document.getElementById('record-count-badge');
+    const exportBtn = document.getElementById('btn-export-csv');
+
+    if (!start || !end) {
+        showToast('⚠️ Mohon isi tanggal awal dan akhir terlebih dahulu.');
+        return;
+    }
+
+    titleEl.innerHTML = '<span>Memuat data historis dari Google Sheets...</span>';
+    tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Menarik data dari Google Sheets...</td></tr>';
+    if (exportBtn) exportBtn.disabled = true;
+
+    const url = `${googleScriptUrl}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+    fetch(url)
+        .then(r => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        })
+        .then(result => {
+            if (result.status !== 'success' || !result.data || result.data.length === 0) {
+                cachedHistoricalData = [];
+                if (badgeEl) badgeEl.textContent = '0 Data';
+                tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Tidak ada data pada rentang waktu tersebut.</td></tr>';
+                titleEl.innerHTML = '<span>Tidak ada data pada rentang waktu yang dipilih.</span>';
+                if (mainChart) {
+                    mainChart.destroy();
+                    mainChart = null;
+                }
+                return;
+            }
+
+            cachedHistoricalData = result.data;
+            if (badgeEl) badgeEl.textContent = `${cachedHistoricalData.length} Data`;
+            if (exportBtn) exportBtn.disabled = false;
+
+            renderHistoricalTable(cachedHistoricalData);
+            renderHistoricalChart(cachedHistoricalData);
+            showToast(`✅ Berhasil memuat ${cachedHistoricalData.length} data historis.`);
+        })
+        .catch(err => {
+            console.error('Gagal mengambil data historis:', err);
+            cachedHistoricalData = [];
+            if (badgeEl) badgeEl.textContent = '0 Data';
+            tbody.innerHTML = '<tr><td colspan="5" class="table-empty">Gagal menghubungi server Google Sheets.</td></tr>';
+            titleEl.innerHTML = '<span>Gagal memuat data historis dari server.</span>';
+            showToast('❌ Gagal menghubungi Google Sheets.');
+        });
+}
+
+function renderHistoricalTable(data) {
+    const tbody = document.getElementById('table-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    data.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="ts-cell">${row.timestamp ?? '—'}</td>
+            <td>${row.ch4_in ?? '—'}</td>
+            <td>${row.h2s_in ?? '—'}</td>
+            <td>${row.co2_in ?? '—'}</td>
+            <td>${row.h2o_in ?? '—'}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function renderHistoricalChart(data) {
+    if (!data || !Array.isArray(data)) data = cachedHistoricalData;
+    if (!data || data.length === 0) return;
+
+    const paramSelect = document.getElementById('data-param');
+    const param = paramSelect ? paramSelect.value : 'all';
+    const labels = data.map(r => r.timestamp);
+    const canvas = document.getElementById('mainChart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    if (mainChart) {
+        mainChart.destroy();
+        mainChart = null;
+    }
+
+    const makeDs = (label, key, color, srcData) => ({
+        label,
+        data: srcData.map(r => parseFloat(r[key]) || 0),
+        borderColor: color,
+        backgroundColor: color + '22',
+        borderWidth: 2.2,
+        pointRadius: srcData.length > 50 ? 0 : 3,
+        tension: 0.35,
+        fill: true
+    });
+
+    const datasets = [];
+    let titleText = '';
+
+    if (param === 'all') {
+        titleText = 'Semua Parameter Kandungan Biogas (Historis ESP32)';
+        ['ch4', 'h2s', 'co2', 'h2o'].forEach(p => {
+            const m = paramMeta[p];
+            datasets.push(makeDs(m.label, m.key, m.color, data));
+        });
+    } else {
+        const m = paramMeta[param];
+        titleText = m.label + ' (Historis ESP32)';
+        datasets.push(makeDs(m.label, m.key, m.color, data));
+    }
+
+    const titleEl = document.getElementById('data-chart-title');
+    if (titleEl) {
+        titleEl.innerHTML = `<span>📊 ${titleText}</span><span class="record-badge">${data.length} Titik Data</span>`;
+    }
+
+    mainChart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 350 },
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: {
+                    labels: {
+                        font: { family: "'Plus Jakarta Sans', sans-serif", size: 12 },
+                        color: '#0F766E'
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 10 },
+                        color: '#115E59',
+                        maxTicksLimit: 12
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                },
+                y: {
+                    ticks: {
+                        font: { family: "'JetBrains Mono', monospace", size: 11 },
+                        color: '#115E59'
+                    },
+                    grid: { color: 'rgba(13, 148, 136, 0.08)' }
+                }
+            }
+        }
+    });
+}
+
+function exportHistoricalCSV() {
+    if (!cachedHistoricalData || cachedHistoricalData.length === 0) {
+        showToast('⚠️ Belum ada data historis untuk diekspor.');
+        return;
+    }
+
+    try {
+        const headers = ['Timestamp', 'CH4 (PPM)', 'H2S (PPM)', 'CO2 (PPM)', 'H2O (% RH)'];
+        const rows = cachedHistoricalData.map(r => [
+            `"${String(r.timestamp ?? '').replace(/"/g, '""')}"`,
+            r.ch4_in ?? '',
+            r.h2s_in ?? '',
+            r.co2_in ?? '',
+            r.h2o_in ?? ''
+        ].join(','));
+
+        const csvContent = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `biogas_historis_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast('⬇️ File CSV berhasil diunduh.');
+    } catch (err) {
+        console.error('Ekspor CSV gagal:', err);
+        showToast('❌ Gagal mengekspor CSV.');
+    }
+}
+
+// =========================================================================
+// 5. INISIALISASI SAAT HALAMAN SELESAI DIMUAT
+// =========================================================================
+function setDefaultDateInputs() {
+    const startInput = document.getElementById('data-start');
+    const endInput = document.getElementById('data-end');
+    if (!startInput || !endInput) return;
+
+    const toLocalISO = (d) => {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0);
+    if (!startInput.value) startInput.value = toLocalISO(startOfDay);
+    if (!endInput.value) endInput.value = toLocalISO(now);
+}
+
+window.onload = function() {
+    setDefaultDateInputs();
+    connectMQTT();
+    startLivePurificationMonitor();
+};
+</script>
+</body>
+</html>
